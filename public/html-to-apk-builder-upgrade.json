@@ -1,0 +1,73 @@
+{
+  "format": "scavenger-pack",
+  "packageVersion": 1,
+  "id": "scavenger-html-to-apk-builder",
+  "name": "SCAVENGER — HTML to APK Builder & Autonomous Upgrade Studio",
+  "version": "1.0.0",
+  "type": "apk-builder",
+  "data": {
+    "tabName": "HTML to APK Builder",
+    "tabKey": "apk_builder",
+    "appTitle": "SCAVENGER Intelligence Engine",
+    "defaultPackageName": "com.scavenger.intelligence",
+    "versionCode": 103,
+    "versionName": "10.2.1",
+    "orientation": "sensor",
+    "entryHtml": "index.html",
+    "autonomousInspector": {
+      "enabled": true,
+      "autoInspectOnLoad": true,
+      "inspectTargets": [
+        "apk_readiness",
+        "mobile_ergonomics",
+        "offline_persistence",
+        "evidence_connectors",
+        "narrative_lexicons"
+      ],
+      "autoBettermentRules": [
+        "ensure_collapsible_hero",
+        "ensure_apk_builder_tab",
+        "ensure_tradingview_palette",
+        "ensure_openalex_connector",
+        "ensure_falsification_checklist"
+      ]
+    },
+    "targetApp": {
+      "name": "Free HTML to APK (Google Play)",
+      "storeUrl": "https://play.google.com/store/apps/details?id=com.app.freehtmltoapk",
+      "fields": {
+        "appName": "SCAVENGER",
+        "packageName": "com.scavenger.intelligence",
+        "entryFile": "index.html",
+        "webUrl": "https://ais-pre-xgdlsrxozcfkf7vlogl6rt-462961510482.europe-west2.run.app",
+        "enableJavaScript": true,
+        "enableDomStorage": true,
+        "enableZoom": false,
+        "allowFileAccess": true
+      }
+    },
+    "permissions": [
+      "android.permission.INTERNET",
+      "android.permission.ACCESS_NETWORK_STATE",
+      "android.permission.READ_EXTERNAL_STORAGE",
+      "android.permission.WRITE_EXTERNAL_STORAGE"
+    ],
+    "manifestTemplate": {
+      "package": "com.scavenger.intelligence",
+      "appName": "SCAVENGER",
+      "versionCode": 103,
+      "versionName": "10.2.1",
+      "themeColor": "#131722",
+      "backgroundColor": "#131722",
+      "orientation": "sensor"
+    },
+    "quickGuide": [
+      "1. Download index.html from this tab (the single-file offline package with zero external scripts).",
+      "2. Open 'Free HTML to APK' on your Android device.",
+      "3. Select 'Local HTML File' and point to the downloaded index.html.",
+      "4. Set App Title to 'SCAVENGER' and Package to 'com.scavenger.intelligence'.",
+      "5. Ensure 'Enable JavaScript' and 'Enable DOM Storage' are checked so your investigations persist across restarts.",
+      "6. Tap Build — your independent APK is created and installed."
+    ]
+  }
+}

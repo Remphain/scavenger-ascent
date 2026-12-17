@@ -1,0 +1,86 @@
+{
+  "format": "scavenger-pack",
+  "packageVersion": 1,
+  "id": "corvus-all-interface-crests",
+  "name": "CORVUS — Disintegrating Feather & Monogram Crests (All Interfaces)",
+  "version": "1.3.0",
+  "type": "ui-customizer",
+  "data": {
+    "appTitle": "CORVUS",
+    "subtitle": "Unified CORVUS plume & disintegrating monogram crests active across all 14 interfaces.",
+    "coachTip": "Every interface carries a unique Feather + Monogram particle crest that coalesces and disperses without blocking work.",
+    "crestBehavior": "coalesce-disintegrate",
+    "interfaceCrests": {
+      "overview": {
+        "letter": "C",
+        "motif": "CORVUS Unified Desk",
+        "accent": "#2962FF"
+      },
+      "sources": {
+        "letter": "F",
+        "motif": "FORAGER · Multi-Source Scavenging",
+        "accent": "#089981"
+      },
+      "evidence": {
+        "letter": "S",
+        "motif": "SCAV 10 · Evidence & Graph",
+        "accent": "#2962FF"
+      },
+      "chronology": {
+        "letter": "P",
+        "motif": "PANOPTIC · Chronology & Squeeze",
+        "accent": "#D97706"
+      },
+      "report": {
+        "letter": "R",
+        "motif": "Unbiased Investigative Report",
+        "accent": "#2563EB"
+      },
+      "narrative": {
+        "letter": "N",
+        "motif": "ASCENT · Narrative & Omission",
+        "accent": "#0D9488"
+      },
+      "globe": {
+        "letter": "G",
+        "motif": "ASCENT · Global Interests Globe",
+        "accent": "#089981"
+      },
+      "wit": {
+        "letter": "W",
+        "motif": "WIT Engine · Reasoning Challenge",
+        "accent": "#7C3AED"
+      },
+      "picture_finder": {
+        "letter": "I",
+        "motif": "Picture & Source Verifier",
+        "accent": "#0284C7"
+      },
+      "audio": {
+        "letter": "A",
+        "motif": "Audio Intelligence Capture",
+        "accent": "#EA580C"
+      },
+      "audit": {
+        "letter": "V",
+        "motif": "Audit Ledger & Schema",
+        "accent": "#64748B"
+      },
+      "upgrades": {
+        "letter": "U",
+        "motif": "JSON Upgrades & AI Handoff",
+        "accent": "#2962FF"
+      },
+      "qr_distribution": {
+        "letter": "Q",
+        "motif": "Regenerative QR Distribution",
+        "accent": "#059669"
+      },
+      "apk": {
+        "letter": "D",
+        "motif": "Android APK & HTML Builder",
+        "accent": "#4F46E5"
+      }
+    }
+  }
+}

@@ -1,0 +1,2038 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  BookOpen,
+  Check,
+  CheckCircle2,
+  Clipboard,
+  Code2,
+  Download,
+  ExternalLink,
+  FileJson,
+  GraduationCap,
+  Languages,
+  Layers,
+  Play,
+  Plus,
+  RefreshCw,
+  Send,
+  Share2,
+  ShieldCheck,
+  Sliders,
+  Sparkles,
+  Stethoscope,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import type { InvestigationCase, SourceDoc, TabKey } from '../types/investigation.ts';
+import {
+  AI_BUILDER_URLS,
+  buildAiBuilderHandoffMarkdown,
+  CUSTOM_SPEC_STORAGE_KEY,
+  executeSystemDiagnosis,
+  PACK_STORAGE_KEY,
+  parseAndValidatePacks,
+  runDeclarativeConnector,
+  STARTER_PACK_EXAMPLES,
+  validateDeclarativePack,
+  type AiBuilderTarget,
+  type CustomImprovementSpec,
+  type DeclarativePack,
+  type NlpRulesetData,
+} from '../lib/declarativePacks.ts';
+import { saveDistributionConfig, type AcademicLevel, type SelfUpgradeLoopResponse, type ServerEvolutionState, type UniversityMaterial } from '../lib/api.ts';
+import {
+  loadLocalEvolutionState,
+  runAutonomousEvolutionUnified,
+  runClosedLoopSelfUpgradeUnified,
+  seekUniversityMaterialsUnified,
+  syncOrLoadEvolutionState,
+  translateMaterialUnified,
+  updateEvolutionConfigUnified,
+} from '../lib/selfLearningEngine.ts';
+import { computePubKey, uid } from '../lib/scav.ts';
+
+interface UpgradeDiagnosticsTabProps {
+  activeCase: InvestigationCase;
+  onIngestPackDocs: (docs: SourceDoc[], sourceName: string) => void;
+  onApplyTemplatePrompt: (title: string, prompt: string) => void;
+  onApplyUiCustomizer?: (custom: {
+    appTitle?: string;
+    subtitle?: string;
+    coachTip?: string;
+    crestBehavior?: 'static' | 'coalesce-disintegrate';
+    interfaceCrests?: Record<string, { letter: string; motif: string; accent: string }>;
+  }) => void;
+  onRecordAuditNote: (note: string) => void;
+  onNavigate: (tab: TabKey) => void;
+  onOpenCreatorBriefing?: () => void;
+}
+
+function loadSaved<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
+  activeCase,
+  onIngestPackDocs,
+  onApplyTemplatePrompt,
+  onApplyUiCustomizer,
+  onRecordAuditNote,
+  onNavigate,
+  onOpenCreatorBriefing,
+}) => {
+  const [packs, setPacks] = useState<DeclarativePack[]>(() =>
+    loadSaved<DeclarativePack[]>(PACK_STORAGE_KEY, [])
+  );
+  const [customSpecs, setCustomSpecs] = useState<CustomImprovementSpec[]>(() =>
+    loadSaved<CustomImprovementSpec[]>(CUSTOM_SPEC_STORAGE_KEY, [])
+  );
+
+  const [packMsg, setPackMsg] = useState<string | null>(null);
+  const [packErr, setPackErr] = useState<string | null>(null);
+  const [connectorQuery, setConnectorQuery] = useState<string>(
+    activeCase.question || activeCase.title
+  );
+  const [runningPackId, setRunningPackId] = useState<string | null>(null);
+  const [nlpScanOutput, setNlpScanOutput] = useState<{
+    packName: string;
+    matches: Array<{ docTitle: string; loadedHits: string[]; omissionHits: string[] }>;
+  } | null>(null);
+  const [activeChecklistId, setActiveChecklistId] = useState<string | null>(null);
+  const [checkedStages, setCheckedStages] = useState<Record<string, boolean>>({});
+
+  // Quick Pack Creator & Paste Importer state
+  const [showCreator, setShowCreator] = useState(false);
+  const [showPasteBox, setShowPasteBox] = useState(false);
+  const [pastedJson, setPastedJson] = useState('');
+  const [creatorType, setCreatorType] = useState<'research-connector' | 'framework' | 'nlp-ruleset'>(
+    'research-connector'
+  );
+  const [creatorName, setCreatorName] = useState('');
+  const [connUrl, setConnUrl] = useState('https://api.openalex.org/works?search={query}&per-page=5');
+  const [connItemsPath, setConnItemsPath] = useState('results');
+  const [connTitleField, setConnTitleField] = useState('title');
+  const [connUrlField, setConnUrlField] = useState('id');
+  const [connTextField, setConnTextField] = useState('title');
+  const [fwStagesText, setFwStagesText] = useState(
+    'Confirm primary filing date\nVerify independent second source\nRecord opposing explanation'
+  );
+  const [nlpLoadedText, setNlpLoadedText] = useState('cover-up, rigged, silenced, blacklisted');
+  const [nlpOmissionText, setNlpOmissionText] = useState('appeal, compliance, court, suspension');
+
+  // Diagnosis & AI Builder Handoff state
+  const [targetBuilder, setTargetBuilder] = useState<AiBuilderTarget>('Google AI Studio');
+  const [specArea, setSpecArea] = useState('Sources & Ingestion');
+  const [specType, setSpecType] = useState<CustomImprovementSpec['issueType']>('feature_request');
+  const [specPriority, setSpecPriority] = useState<CustomImprovementSpec['priority']>('high');
+  const [specObserved, setSpecObserved] = useState('');
+  const [specExpected, setSpecExpected] = useState('');
+  const [specCriteria, setSpecCriteria] = useState('');
+  const [copiedPrompt, setCopiedPrompt] = useState(false);
+  const [diagRefreshedAt, setDiagRefreshedAt] = useState<string>(new Date().toISOString());
+  const [subTab, setSubTab] = useState<'packs' | 'university' | 'evolution' | 'diagnosis'>('university');
+
+  // PR Self-Learning, University Seeker, Translator & User Adaptation state
+  const [evoState, setEvoState] = useState<ServerEvolutionState>(() => loadLocalEvolutionState());
+  const [uniQuery, setUniQuery] = useState<string>(activeCase.question || activeCase.title || '');
+  const [uniLevel, setUniLevel] = useState<AcademicLevel>(() => loadLocalEvolutionState().userProfile.preferredAcademicLevel);
+  const [uniLang, setUniLang] = useState<string>(() => loadLocalEvolutionState().userProfile.preferredLanguage || 'English');
+  const [isSeekingUni, setIsSeekingUni] = useState(false);
+  const [translatingId, setTranslatingId] = useState<string | null>(null);
+  const [isRunningCycle, setIsRunningCycle] = useState(false);
+  const [isRunningSelfLoop, setIsRunningSelfLoop] = useState(false);
+  const [selfLoopResult, setSelfLoopResult] = useState<SelfUpgradeLoopResponse | null>(null);
+  const [evoMsg, setEvoMsg] = useState<string | null>(null);
+  const [quizAnswers, setQuizAnswers] = useState<Record<string, { selected: string; correct: boolean }>>({});
+
+  useEffect(() => {
+    let mounted = true;
+    void syncOrLoadEvolutionState().then((s) => {
+      if (mounted) {
+        setEvoState(s);
+        setUniLevel(s.userProfile.preferredAcademicLevel);
+        setUniLang(s.userProfile.preferredLanguage || 'English');
+      }
+    });
+    const onUpdate = (ev: Event) => {
+      const detail = (ev as CustomEvent<ServerEvolutionState>).detail;
+      if (detail) setEvoState(detail);
+    };
+    window.addEventListener('scav-evolution-updated', onUpdate);
+    return () => {
+      mounted = false;
+      window.removeEventListener('scav-evolution-updated', onUpdate);
+    };
+  }, []);
+
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const persistPacks = (next: DeclarativePack[]) => {
+    setPacks(next);
+    try {
+      localStorage.setItem(PACK_STORAGE_KEY, JSON.stringify(next));
+      window.dispatchEvent(new Event('scavenger-packs-updated'));
+    } catch {}
+  };
+
+  const persistSpecs = (next: CustomImprovementSpec[]) => {
+    setCustomSpecs(next);
+    try {
+      localStorage.setItem(CUSTOM_SPEC_STORAGE_KEY, JSON.stringify(next));
+    } catch {}
+  };
+
+  const diagnosis = useMemo(
+    () => executeSystemDiagnosis(activeCase, packs, customSpecs),
+    [activeCase, packs, customSpecs, diagRefreshedAt]
+  );
+
+  const handoffMarkdown = useMemo(
+    () => buildAiBuilderHandoffMarkdown(targetBuilder, diagnosis, activeCase),
+    [targetBuilder, diagnosis, activeCase]
+  );
+
+  const installFromText = (rawText: string) => {
+    setPackMsg(null);
+    setPackErr(null);
+    try {
+      const list = parseAndValidatePacks(rawText);
+      let next = [...packs];
+      for (const valid of list) {
+        const installed: DeclarativePack = {
+          ...valid,
+          enabled: true,
+          installedAt: new Date().toISOString(),
+        };
+        next = [installed, ...next.filter((p) => p.id !== installed.id)];
+        onRecordAuditNote(`Installed JSON upgrade pack "${installed.name}" (${installed.type})`);
+      }
+      persistPacks(next);
+      for (const valid of list) {
+        if (valid.type === 'ui-customizer') {
+          onApplyUiCustomizer?.({
+            appTitle: valid.data?.appTitle,
+            subtitle: valid.data?.subtitle,
+            coachTip: valid.data?.coachTip,
+            crestBehavior: valid.data?.crestBehavior,
+            interfaceCrests: valid.data?.interfaceCrests,
+          });
+        } else if (valid.type === 'theme') {
+          const root = document.documentElement;
+          for (const [k, v] of Object.entries(valid.data || {})) {
+            if (k.startsWith('--') && typeof v === 'string') {
+              root.style.setProperty(k, v);
+            }
+          }
+        }
+      }
+      setPackMsg(
+        list.length === 1
+          ? `Installed${
+              list[0].type === 'ui-customizer' ||
+              list[0].type === 'theme' ||
+              list[0].type === 'teaching-module'
+                ? ' & activated'
+                : ''
+            } "${list[0].name}" (${list[0].type}) without rebuilding the app.`
+          : `Installed ${list.length} compatible JSON upgrade packs (deduplicated) without rebuilding.`
+      );
+      return true;
+    } catch (err: any) {
+      setPackErr(err?.message || 'Could not validate JSON upgrade input.');
+      return false;
+    }
+  };
+
+  const handleImportPackFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const text = await file.text();
+    installFromText(text);
+    e.target.value = '';
+  };
+
+  const handleImportPastedJson = () => {
+    if (installFromText(pastedJson)) {
+      setPastedJson('');
+      setShowPasteBox(false);
+    }
+  };
+
+  const handleCreatePackInline = () => {
+    setPackMsg(null);
+    setPackErr(null);
+    try {
+      const cleanName = creatorName.trim() || `Custom ${creatorType}`;
+      const id =
+        cleanName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-')
+          .replace(/^-|-$/g, '')
+          .slice(0, 48) || 'custom-pack-' + uid().slice(0, 6);
+
+      const raw: any = {
+        format: 'scavenger-pack',
+        packageVersion: 1,
+        id,
+        name: cleanName,
+        version: '1.0.0',
+        type: creatorType,
+        data: {},
+      };
+
+      if (creatorType === 'research-connector') {
+        raw.data = {
+          title: cleanName,
+          endpointUrl: connUrl.trim(),
+          itemsPath: connItemsPath.trim(),
+          titleField: connTitleField.trim(),
+          urlField: connUrlField.trim(),
+          textField: connTextField.trim(),
+          category: 'institutional',
+        };
+      } else if (creatorType === 'framework') {
+        raw.data = {
+          title: cleanName,
+          stages: fwStagesText
+            .split('\n')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        };
+      } else {
+        raw.data = {
+          title: cleanName,
+          loadedTerms: nlpLoadedText
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+          omissionKeywords: nlpOmissionText
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean),
+        };
+      }
+
+      const valid = validateDeclarativePack(raw);
+      const installed: DeclarativePack = {
+        ...valid,
+        enabled: true,
+        installedAt: new Date().toISOString(),
+      };
+      persistPacks([installed, ...packs.filter((p) => p.id !== installed.id)]);
+      onRecordAuditNote(`Created declarative JSON pack "${installed.name}" (${installed.type})`);
+      setPackMsg(`Created & activated "${installed.name}". You can also download it as .json.`);
+      setShowCreator(false);
+      setCreatorName('');
+    } catch (err: any) {
+      setPackErr(err?.message || 'Invalid pack settings.');
+    }
+  };
+
+  const handleDownloadJson = (obj: unknown, filename: string) => {
+    const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  const handleDownloadMarkdown = (md: string, filename: string) => {
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  const handleExecutePack = async (pack: DeclarativePack) => {
+    setPackMsg(null);
+    setPackErr(null);
+
+    if (pack.type === 'theme') {
+      const root = document.documentElement;
+      for (const [k, v] of Object.entries(pack.data || {})) {
+        if (k.startsWith('--') && typeof v === 'string') {
+          root.style.setProperty(k, v);
+        }
+      }
+      setPackMsg(`Applied theme variables from "${pack.name}".`);
+      return;
+    }
+
+    if (pack.type === 'template') {
+      onApplyTemplatePrompt(pack.data.title, pack.data.prompt);
+      setPackMsg(`Applied investigation template "${pack.data.title}" to active dossier.`);
+      return;
+    }
+
+    if (pack.type === 'ui-customizer') {
+      onApplyUiCustomizer?.({
+        appTitle: pack.data?.appTitle,
+        subtitle: pack.data?.subtitle,
+        coachTip: pack.data?.coachTip,
+        crestBehavior: pack.data?.crestBehavior,
+        interfaceCrests: pack.data?.interfaceCrests,
+      });
+      const crestCount = pack.data?.interfaceCrests
+        ? Object.keys(pack.data.interfaceCrests).length
+        : 0;
+      const tip = pack.data?.coachTip ? ` · Guidance: ${pack.data.coachTip}` : '';
+      onRecordAuditNote(`Applied UI customizer pack "${pack.name}"${tip}`);
+      setPackMsg(
+        `Applied "${pack.data?.appTitle || pack.name}"${
+          crestCount ? ` (${crestCount} disintegrating interface crests active)` : ''
+        }: ${pack.data?.subtitle || 'Active'}`
+      );
+      return;
+    }
+
+    if (pack.type === 'framework') {
+      setActiveChecklistId(activeChecklistId === pack.id ? null : pack.id);
+      return;
+    }
+
+    if (pack.type === 'teaching-module') {
+      persistPacks(packs.map((p) => (p.id === pack.id ? { ...p, enabled: true } : p)));
+      onRecordAuditNote(`Activated Teaching Curriculum pack "${pack.name}"`);
+      setPackMsg(
+        `Teaching upgrade "${pack.name}" is active inside the Interactive Investigation Coach above.`
+      );
+      return;
+    }
+
+    if (pack.type === 'qr-distribution') {
+      try {
+        await saveDistributionConfig({
+          permanentBaseUrl: pack.data?.permanentUrl || '',
+          redirectMode: pack.data?.redirectMode === 'custom-url' ? 'custom-url' : 'web-app',
+          redirectTargetUrl: pack.data?.redirectTargetUrl || '',
+          defaultSourceTag: pack.data?.defaultSourceTag || 'qr-main',
+          releaseVersion: pack.data?.releaseVersion || '10.1.0-scavenger',
+          trackingEnabled: Boolean(pack.data?.trackingEnabled ?? true),
+        });
+      } catch {
+        // Offline / client-only fallback
+      }
+      onRecordAuditNote(`Activated Regenerative QR Distribution pack "${pack.name}"`);
+      setPackMsg(`Activated Regenerative QR pack "${pack.name}". Opening Regenerative QR view...`);
+      onNavigate('qr_distribution');
+      return;
+    }
+
+    if (pack.type === 'apk-builder') {
+      persistPacks(packs.map((p) => (p.id === pack.id ? { ...p, enabled: true } : p)));
+      onRecordAuditNote(`Activated HTML to APK Builder pack "${pack.name}"`);
+      setPackMsg(`Activated "${pack.name}". Opening HTML to APK Builder Studio...`);
+      onNavigate('apk');
+      return;
+    }
+
+    if (pack.type === 'nlp-ruleset') {
+      const rules = pack.data as NlpRulesetData;
+      const loaded = (rules.loadedTerms || []).map((t) => t.toLowerCase());
+      const omissions = (rules.omissionKeywords || []).map((t) => t.toLowerCase());
+      const matches = activeCase.docs.map((doc) => {
+        const lower = `${doc.title} ${doc.text}`.toLowerCase();
+        return {
+          docTitle: doc.title,
+          loadedHits: loaded.filter((t) => t && lower.includes(t)),
+          omissionHits: omissions.filter((t) => t && lower.includes(t)),
+        };
+      });
+      setNlpScanOutput({ packName: pack.name, matches });
+      onRecordAuditNote(`Ran custom NLP ruleset "${pack.name}" across ${activeCase.docs.length} source(s)`);
+      return;
+    }
+
+    if (pack.type === 'research-connector') {
+      const q = connectorQuery.trim() || activeCase.question || activeCase.title;
+      if (!q) {
+        setPackErr('Enter a search query first to test this JSON connector.');
+        return;
+      }
+      setRunningPackId(pack.id);
+      try {
+        const docs = await runDeclarativeConnector(pack, q);
+        if (docs.length === 0) {
+          setPackMsg(`Connector "${pack.name}" succeeded but matched 0 documents for "${q}".`);
+        } else {
+          onIngestPackDocs(docs, pack.name);
+          setPackMsg(
+            `Connector "${pack.name}" ingested ${docs.length} source(s) into "${activeCase.title}".`
+          );
+        }
+      } catch (err: any) {
+        setPackErr(`Connector "${pack.name}" error: ${err?.message || 'Request failed'}`);
+      } finally {
+        setRunningPackId(null);
+      }
+    }
+  };
+
+  const handleAddCustomSpec = () => {
+    if (!specObserved.trim() || !specExpected.trim()) return;
+    const item: CustomImprovementSpec = {
+      id: 'spec_' + uid(),
+      moduleArea: specArea.trim() || 'General Workspace',
+      issueType: specType,
+      priority: specPriority,
+      observed: specObserved.trim(),
+      expected: specExpected.trim(),
+      acceptanceCriteria: specCriteria.trim(),
+      createdAt: new Date().toISOString(),
+    };
+    persistSpecs([item, ...customSpecs]);
+    setSpecObserved('');
+    setSpecExpected('');
+    setSpecCriteria('');
+    onRecordAuditNote(`Logged improvement spec for ${item.moduleArea} (${item.priority})`);
+  };
+
+  const handleCopyPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(handoffMarkdown);
+      setCopiedPrompt(true);
+      setTimeout(() => setCopiedPrompt(false), 2000);
+    } catch {
+      setPackErr('Clipboard blocked by browser; use Download .md Handoff instead.');
+    }
+  };
+
+  const handleNativeShare = async () => {
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+      try {
+        await navigator.share({
+          title: `SCAVENGER Diagnostic & AI Builder Handoff (${targetBuilder})`,
+          text: handoffMarkdown,
+        });
+      } catch {
+        // User cancelled share sheet
+      }
+    }
+  };
+
+  const handleSeekUniversity = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!uniQuery.trim()) return;
+    setIsSeekingUni(true);
+    setEvoMsg(null);
+    try {
+      const res = await seekUniversityMaterialsUnified({
+        query: uniQuery.trim(),
+        level: uniLevel,
+        targetLanguage: uniLang,
+      });
+      setEvoState(res.state);
+      setEvoMsg(
+        `Ingested ${res.ingested.length} university-level source(s) for "${uniQuery.trim()}"${
+          res.errors.length ? ` (${res.errors.length} upstream notice(s))` : ''
+        }.`
+      );
+      onRecordAuditNote(`[University Seeker] Ingested ${res.ingested.length} ${uniLevel} source(s) for "${uniQuery.trim()}"`);
+    } catch (err: any) {
+      setEvoMsg(err?.message || 'University search failed.');
+    } finally {
+      setIsSeekingUni(false);
+    }
+  };
+
+  const handleTranslateMaterial = async (mat: UniversityMaterial) => {
+    setTranslatingId(mat.id);
+    setEvoMsg(null);
+    try {
+      const res = await translateMaterialUnified({
+        text: mat.abstractText,
+        targetLanguage: uniLang,
+        title: mat.title,
+        materialId: mat.id,
+      });
+      setEvoState(res.state);
+      setEvoMsg(`Translated "${mat.title.slice(0, 50)}" to ${uniLang} via ${res.method}.`);
+    } catch (err: any) {
+      setEvoMsg(err?.message || 'Translation failed.');
+    } finally {
+      setTranslatingId(null);
+    }
+  };
+
+  const handleAttachUniToCase = (mat: UniversityMaterial) => {
+    const doc: SourceDoc = {
+      id: mat.id,
+      title: `${mat.title} (${mat.year})`,
+      url: mat.url || `https://scholar.archive.org/search?q=${encodeURIComponent(mat.title)}`,
+      date: mat.year,
+      text: `${mat.title}. Authors: ${mat.authors.join(', ')}. Venue: ${mat.venue}.\n\n${mat.abstractText}`,
+      ret: 'abstract',
+      root: mat.venue,
+      provider: `University ${mat.provider}`,
+      category: 'academic',
+      pubKey: computePubKey({ url: mat.url, title: mat.title, doi: mat.doi }),
+      sha256: mat.sha256,
+      ingestedAt: mat.ingestedAt,
+      extracted: false,
+    };
+    onIngestPackDocs([doc], `University ${mat.provider}`);
+    setEvoMsg(`Attached "${mat.title.slice(0, 50)}" into "${activeCase.title}" Sources Ledger.`);
+  };
+
+  const handleRunEvolutionNow = async () => {
+    setIsRunningCycle(true);
+    setEvoMsg(null);
+    try {
+      const res = await runAutonomousEvolutionUnified('manual');
+      setEvoState(res.state);
+      setEvoMsg(`Evolution Cycle #${res.state.cyclesCompleted}: ${res.cycle.summary}`);
+      onRecordAuditNote(`[Self-Evolution] ${res.cycle.summary}`);
+    } catch (err: any) {
+      setEvoMsg(err?.message || 'Self-evolution cycle failed.');
+    } finally {
+      setIsRunningCycle(false);
+    }
+  };
+
+  const handleInstallSynthesizedPack = (pack: DeclarativePack) => {
+    try {
+      const validated = validateDeclarativePack(pack);
+      const valid: DeclarativePack = {
+        ...validated,
+        enabled: true,
+        installedAt: new Date().toISOString(),
+      };
+      const next = [valid, ...packs.filter((p) => p.id !== valid.id)];
+      persistPacks(next);
+      onRecordAuditNote(`Installed autonomous synthesized pack "${valid.name}"`);
+      setEvoMsg(`Installed "${valid.name}" into JSON Upgrade Studio & Coach.`);
+    } catch (err: any) {
+      setEvoMsg(err?.message || 'Could not validate synthesized pack.');
+    }
+  };
+
+  const handleRunFullSelfUpgradeLoop = async () => {
+    setIsRunningSelfLoop(true);
+    setEvoMsg(null);
+    try {
+      const freshDiag = executeSystemDiagnosis(activeCase, packs, customSpecs);
+      const freshMd = buildAiBuilderHandoffMarkdown(targetBuilder, freshDiag, activeCase);
+      const loopRes = await runClosedLoopSelfUpgradeUnified({
+        diagnosisMarkdown: freshMd,
+        checks: freshDiag.checks,
+        customSpecs,
+        installedPackIds: packs.map((p) => p.id),
+        activeCaseTitle: activeCase.title,
+        activeCaseQuestion: activeCase.question,
+      });
+
+      let nextPacks = [...packs];
+      let liveInstalledCount = 0;
+      for (const rawPack of loopRes.synthesizedPacks || []) {
+        try {
+          const valid = validateDeclarativePack(rawPack);
+          const installed: DeclarativePack = {
+            ...valid,
+            enabled: true,
+            installedAt: new Date().toISOString(),
+          };
+          nextPacks = [installed, ...nextPacks.filter((p) => p.id !== installed.id)];
+          liveInstalledCount++;
+          onRecordAuditNote(
+            `[Self-Upgrade Loop] Validated & ingested "${installed.name}" (${installed.type})`
+          );
+          if (installed.type === 'ui-customizer') {
+            onApplyUiCustomizer?.({
+              appTitle: installed.data?.appTitle,
+              subtitle: installed.data?.subtitle,
+              coachTip: installed.data?.coachTip,
+              crestBehavior: installed.data?.crestBehavior,
+              interfaceCrests: installed.data?.interfaceCrests,
+            });
+          } else if (installed.type === 'theme') {
+            const root = document.documentElement;
+            for (const [k, v] of Object.entries(installed.data || {})) {
+              if (k.startsWith('--') && typeof v === 'string') {
+                root.style.setProperty(k, v);
+              }
+            }
+          }
+        } catch {
+          // Skip invalid candidate safely
+        }
+      }
+
+      if (liveInstalledCount > 0) {
+        persistPacks(nextPacks);
+      }
+      setEvoState(loopRes.state);
+      setSelfLoopResult(loopRes);
+      setDiagRefreshedAt(new Date().toISOString());
+      setEvoMsg(
+        `Closed loop complete: ingested ${loopRes.academicMaterialsAdded} reference paper(s), validated & installed ${liveInstalledCount} JSON upgrade(s), flagged ${loopRes.codeRebuildItems.length} item(s) for code/APK rebuild.`
+      );
+    } catch (err: any) {
+      setEvoMsg(err?.message || 'Closed-loop self-upgrade failed.');
+    } finally {
+      setIsRunningSelfLoop(false);
+    }
+  };
+
+  const builderUrl = AI_BUILDER_URLS[targetBuilder];
+
+  return (
+    <div className="space-y-6">
+      {/* Sub-navigation bar */}
+      <div className="p-2 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSubTab('university')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              subTab === 'university'
+                ? 'bg-blue-700 text-white'
+                : 'text-stone-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
+            }`}
+          >
+            <GraduationCap className="w-3.5 h-3.5" />
+            University Seeker &amp; Translator ({evoState.universityLibrary.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('evolution')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              subTab === 'evolution'
+                ? 'bg-blue-700 text-white'
+                : 'text-stone-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
+            }`}
+          >
+            <Activity className="w-3.5 h-3.5" />
+            PR Systems &amp; Self-Build ({evoState.cyclesCompleted})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('packs')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              subTab === 'packs'
+                ? 'bg-blue-700 text-white'
+                : 'text-stone-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
+            }`}
+          >
+            <FileJson className="w-3.5 h-3.5" />
+            JSON Upgrade Studio ({packs.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('diagnosis')}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+              subTab === 'diagnosis'
+                ? 'bg-blue-700 text-white'
+                : 'text-stone-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
+            }`}
+          >
+            <Stethoscope className="w-3.5 h-3.5" />
+            System Diagnosis &amp; Handoff
+          </button>
+        </div>
+        <span className="text-[11px] font-mono text-stone-500 dark:text-zinc-400 px-2">
+          Auto-Evolution: {evoState.autoEvolutionEnabled ? 'Active' : 'Paused'} · OS: {evoState.userProfile.preferredOS}
+        </span>
+      </div>
+
+      {evoMsg && (
+        <div className="p-3 bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 rounded-md text-xs text-blue-800 dark:text-blue-200 flex items-center justify-between gap-2">
+          <span>{evoMsg}</span>
+          <button type="button" onClick={() => setEvoMsg(null)} className="text-[11px] underline shrink-0">
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* SUB-TAB: UNIVERSITY SELF-LEARNING, INGESTION & TRANSLATOR */}
+      {subTab === 'university' && (
+        <section className="space-y-5">
+          <div className="p-6 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-2">
+                  <GraduationCap className="w-5 h-5 text-blue-600" />
+                  University Material Seeker, Ingestion &amp; Multi-Language Translator
+                </h2>
+                <p className="text-xs text-stone-500 dark:text-zinc-400 mt-0.5">
+                  Actively retrieves peer-reviewed papers (OpenAlex, Crossref, arXiv, Wikipedia), preserves originals inside the Closed Epistemic Core, translates safely, and compiles study concepts &amp; quizzes.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleRunEvolutionNow()}
+                disabled={isRunningCycle}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-stone-300 dark:border-zinc-700 rounded-md hover:bg-stone-50 dark:hover:bg-zinc-800 disabled:opacity-50 whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isRunningCycle ? 'animate-spin' : ''}`} />
+                Auto-Seek &amp; Evolve Now
+              </button>
+            </div>
+
+            <form onSubmit={handleSeekUniversity} className="grid grid-cols-1 md:grid-cols-12 gap-2.5 pt-2 border-t border-stone-200 dark:border-zinc-800">
+              <input
+                value={uniQuery}
+                onChange={(e) => setUniQuery(e.target.value)}
+                placeholder="Topic, methodology, treaty, or discipline (e.g. sovereign debt restructuring, algorithmic auditing)..."
+                className="md:col-span-6 px-3 py-2 text-xs bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
+              />
+              <select
+                value={uniLevel}
+                onChange={(e) => {
+                  const lvl = e.target.value as AcademicLevel;
+                  setUniLevel(lvl);
+                  void updateEvolutionConfigUnified({ preferredAcademicLevel: lvl }).then(setEvoState);
+                }}
+                className="md:col-span-2 px-2.5 py-2 text-xs bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
+              >
+                <option value="undergraduate">Undergraduate</option>
+                <option value="honours">Honours</option>
+                <option value="masters">Master's</option>
+                <option value="doctoral">Doctoral / PhD</option>
+              </select>
+              <select
+                value={uniLang}
+                onChange={(e) => {
+                  const lang = e.target.value;
+                  setUniLang(lang);
+                  void updateEvolutionConfigUnified({ preferredLanguage: lang }).then(setEvoState);
+                }}
+                className="md:col-span-2 px-2.5 py-2 text-xs bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
+              >
+                {['English', 'isiXhosa', 'isiZulu', 'Afrikaans', 'French', 'Spanish', 'German', 'Portuguese', 'Arabic', 'Chinese'].map((l) => (
+                  <option key={l} value={l}>{l}</option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                disabled={isSeekingUni || !uniQuery.trim()}
+                className="md:col-span-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold bg-blue-700 text-white rounded-md hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
+              >
+                <BookOpen className="w-3.5 h-3.5" />
+                {isSeekingUni ? 'Seeking...' : 'Seek Papers'}
+              </button>
+            </form>
+          </div>
+
+          {evoState.universityLibrary.length === 0 ? (
+            <div className="p-8 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg text-center space-y-2 text-xs text-stone-500">
+              <GraduationCap className="w-7 h-7 mx-auto text-stone-400" />
+              <div className="font-semibold text-stone-800 dark:text-zinc-200">
+                University Curriculum Library Initializing
+              </div>
+              <p>Enter any academic subject above and click Seek Papers, or click Auto-Seek &amp; Evolve Now.</p>
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {evoState.universityLibrary.map((mat) => (
+                <div
+                  key={mat.id}
+                  className="p-5 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-3"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="space-y-0.5 max-w-3xl">
+                      <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono text-stone-500 dark:text-zinc-400">
+                        <span className="font-semibold text-blue-700 dark:text-blue-400 uppercase">{mat.level}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{mat.provider}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{mat.year}</span>
+                        <span aria-hidden="true">·</span>
+                        <span className="truncate max-w-xs">{mat.venue}</span>
+                      </div>
+                      <h3 className="text-sm font-semibold text-stone-900 dark:text-zinc-100">{mat.title}</h3>
+                      <div className="text-xs text-stone-500 dark:text-zinc-400">
+                        {mat.authors.join(', ')}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => void handleTranslateMaterial(mat)}
+                        disabled={translatingId === mat.id}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-stone-300 dark:border-zinc-700 rounded hover:bg-stone-50 dark:hover:bg-zinc-800 whitespace-nowrap"
+                      >
+                        <Languages className="w-3.5 h-3.5 text-indigo-600" />
+                        {translatingId === mat.id ? 'Translating...' : `Translate -> ${uniLang}`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleAttachUniToCase(mat)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold bg-emerald-700 text-white rounded hover:bg-emerald-800 whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Attach to Case
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className={`grid grid-cols-1 ${mat.translatedText ? 'md:grid-cols-2' : ''} gap-3 text-xs`}>
+                    <div className="p-3 bg-stone-50 dark:bg-zinc-950 border border-stone-200 dark:border-zinc-800 rounded-md space-y-1">
+                      <div className="font-semibold text-stone-700 dark:text-zinc-300">
+                        Preserved Original ({mat.originalLanguage})
+                      </div>
+                      <p className="text-stone-600 dark:text-zinc-400 leading-relaxed">{mat.abstractText}</p>
+                    </div>
+                    {mat.translatedText && (
+                      <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/20 border border-indigo-200 dark:border-indigo-900 rounded-md space-y-1">
+                        <div className="font-semibold text-indigo-800 dark:text-indigo-300">
+                          Translation ({mat.translatedLanguage || uniLang})
+                        </div>
+                        <p className="text-stone-700 dark:text-zinc-300 leading-relaxed whitespace-pre-wrap">{mat.translatedText}</p>
+                        {mat.translationNote && (
+                          <div className="text-[11px] text-indigo-700 dark:text-indigo-400 pt-1">{mat.translationNote}</div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {mat.extractedConcepts.length > 0 && (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-xs">
+                      {mat.extractedConcepts.map((c, idx) => (
+                        <div key={idx} className="p-2.5 border border-stone-200 dark:border-zinc-800 rounded">
+                          <span className="font-semibold text-stone-900 dark:text-zinc-100">{c.term}: </span>
+                          <span className="text-stone-600 dark:text-zinc-400">{c.definition}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+
+                  {mat.practiceQuestions.length > 0 && (
+                    <div className="p-3 bg-stone-50 dark:bg-zinc-950 border border-stone-200 dark:border-zinc-800 rounded space-y-2 text-xs">
+                      <div className="font-semibold text-stone-800 dark:text-zinc-200">
+                        University Concept Check ({mat.level})
+                      </div>
+                      {mat.practiceQuestions.slice(0, 1).map((pq) => {
+                        const ans = quizAnswers[pq.id];
+                        const options = [pq.correct, ...pq.distractors].sort((a, b) => a.localeCompare(b));
+                        return (
+                          <div key={pq.id} className="space-y-1.5">
+                            <div className="text-stone-800 dark:text-zinc-200 font-medium">{pq.question}</div>
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5">
+                              {options.map((opt, idx) => {
+                                const picked = ans?.selected === opt;
+                                return (
+                                  <button
+                                    key={idx}
+                                    type="button"
+                                    onClick={() =>
+                                      setQuizAnswers((prev) => ({
+                                        ...prev,
+                                        [pq.id]: { selected: opt, correct: opt === pq.correct },
+                                      }))
+                                    }
+                                    className={`text-left px-2.5 py-1.5 rounded border transition-colors ${
+                                      picked
+                                        ? opt === pq.correct
+                                          ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200'
+                                          : 'border-red-400 bg-red-50 dark:bg-red-950/30 text-red-800 dark:text-red-200'
+                                        : 'border-stone-200 dark:border-zinc-700 hover:bg-white dark:hover:bg-zinc-900'
+                                    }`}
+                                  >
+                                    {opt}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            {ans && (
+                              <div className="text-[11px] text-stone-600 dark:text-zinc-400">
+                                {ans.correct ? 'Correct — ' : 'Review original — '}
+                                {pq.explanation}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* SUB-TAB: PR CLOSED & OPEN SYSTEMS, CONTINUOUS SELF-BUILD & USER ADAPTATION */}
+      {subTab === 'evolution' && (
+        <section className="space-y-6">
+          {/* Closed vs Open PR Systems */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="p-5 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  Closed Epistemic Core (Homeostasis)
+                </h3>
+                <span className="text-[11px] font-mono text-emerald-700 dark:text-emerald-400 uppercase">
+                  Locked · Immutable
+                </span>
+              </div>
+              <p className="text-xs text-stone-500 dark:text-zinc-400">
+                PR Closed-System Boundary: Protects documentary provenance, grades, and raw sources from hallucination or external distortion.
+              </p>
+              <ul className="space-y-1.5 text-xs text-stone-700 dark:text-zinc-300 list-disc pl-4">
+                {evoState.prSystem.closedEpistemicCore.invariants.map((inv, idx) => (
+                  <li key={idx}>{inv}</li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="p-5 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="text-sm font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-2">
+                  <Activity className="w-4 h-4 text-blue-600" />
+                  Open Adaptive Boundary (Equilibrium)
+                </h3>
+                <span className="text-[11px] font-mono text-blue-700 dark:text-blue-400 uppercase">
+                  Active · Symmetrical
+                </span>
+              </div>
+              <p className="text-xs text-stone-500 dark:text-zinc-400">
+                PR Open-System Boundary: Continuously spans external scholarship, routes cross-module checks, and adapts sympathetically to your workflow.
+              </p>
+              <ul className="space-y-1.5 text-xs text-stone-700 dark:text-zinc-300 list-disc pl-4">
+                {evoState.prSystem.openAdaptiveBoundary.symmetricalFeedbackLoops.map((loop, idx) => (
+                  <li key={idx}>{loop}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
+
+          {/* Continuous Autonomous Self-Build Controls & User Adaptation */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <div className="p-5 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-2">
+                  <RefreshCw className="w-4 h-4 text-blue-600" />
+                  Continuous Self-Learning &amp; Self-Building
+                </h3>
+                <label className="inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={evoState.autoEvolutionEnabled}
+                    onChange={(e) =>
+                      void updateEvolutionConfigUnified({ autoEvolutionEnabled: e.target.checked }).then(setEvoState)
+                    }
+                  />
+                  Run Idle &amp; Catch-Up
+                </label>
+              </div>
+              <div className="text-xs text-stone-600 dark:text-zinc-400 space-y-1">
+                <div>
+                  Cycles completed: <strong className="font-mono-tabular text-stone-900 dark:text-zinc-100">{evoState.cyclesCompleted}</strong> · Last run:{' '}
+                  <strong className="font-mono-tabular">
+                    {evoState.lastEvolutionAt ? new Date(evoState.lastEvolutionAt).toLocaleString() : 'Pending catch-up'}
+                  </strong>
+                </div>
+                <div>
+                  Web backend runs a background scheduler even while tabs are closed; client/APK runs idle ticks and automatic elapsed-gap catch-up upon reopen.
+                </div>
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleRunEvolutionNow()}
+                  disabled={isRunningCycle || isRunningSelfLoop}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold bg-blue-700 text-white rounded-md hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  {isRunningCycle ? 'Running Self-Evolution...' : 'Run Self-Evolution & Gap-Repair'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRunFullSelfUpgradeLoop()}
+                  disabled={isRunningSelfLoop || isRunningCycle}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-md hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  {isRunningSelfLoop ? 'Diagnosing & Ingesting...' : 'Run Self-Diagnosis -> Synthesize -> Ingest'}
+                </button>
+              </div>
+
+              {selfLoopResult && (
+                <div className="p-3 border border-stone-200 dark:border-zinc-800 rounded-md space-y-2 text-xs bg-stone-50/70 dark:bg-zinc-950/70">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-semibold text-stone-900 dark:text-zinc-100">
+                      Latest Self-Upgrade Loop Execution
+                    </span>
+                    <span className="text-stone-500 dark:text-zinc-400 font-mono-tabular">
+                      {selfLoopResult.academicMaterialsAdded} papers · {selfLoopResult.autoUpgradedItems.length} upgrades ingested · {selfLoopResult.codeRebuildItems.length} code-only
+                    </span>
+                  </div>
+                  {selfLoopResult.autoUpgradedItems.length > 0 && (
+                    <ul className="space-y-1 text-stone-700 dark:text-zinc-300">
+                      {selfLoopResult.autoUpgradedItems.map((it) => (
+                        <li key={it.packId}>
+                          <strong>{it.packName}</strong> ({it.type}) — {it.detail}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleDownloadMarkdown(
+                          selfLoopResult.reportMarkdown,
+                          `SCAVENGER_Self_Upgrade_Report_${new Date().toISOString().slice(0, 10)}.md`
+                        )
+                      }
+                      className="px-2.5 py-1 border border-stone-300 dark:border-zinc-700 rounded hover:bg-white dark:hover:bg-zinc-900 font-medium"
+                    >
+                      Download Loop Report (.md)
+                    </button>
+                    {evoState.universityLibrary.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => handleAttachUniToCase(evoState.universityLibrary[0])}
+                        className="px-2.5 py-1 border border-stone-300 dark:border-zinc-700 rounded hover:bg-white dark:hover:bg-zinc-900 font-medium"
+                      >
+                        Attach Top Ingested Paper to Active Case
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {evoState.synthesizedPacks.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-stone-200 dark:border-zinc-800">
+                  <div className="text-xs font-semibold text-stone-800 dark:text-zinc-200">
+                    Self-Built Declarative Packs ({evoState.synthesizedPacks.length})
+                  </div>
+                  {evoState.synthesizedPacks.slice(0, 4).map((sp: DeclarativePack) => (
+                    <div key={sp.id} className="p-2.5 border border-stone-200 dark:border-zinc-800 rounded flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0">
+                        <div className="font-semibold truncate text-stone-900 dark:text-zinc-100">{sp.name}</div>
+                        <div className="text-[11px] text-stone-500">{sp.type} · v{sp.version}</div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => handleInstallSynthesizedPack(sp)}
+                        className="px-2.5 py-1 bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900 rounded font-semibold whitespace-nowrap"
+                      >
+                        Install Pack
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="p-5 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-2">
+                  <Sliders className="w-4 h-4 text-amber-600" />
+                  Adaptive User Configuration (Transparent)
+                </h3>
+                <label className="inline-flex items-center gap-1.5 text-xs font-medium cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={evoState.userProfile.autoConfigureEnabled}
+                    onChange={(e) =>
+                      void updateEvolutionConfigUnified({ autoConfigureEnabled: e.target.checked }).then(setEvoState)
+                    }
+                  />
+                  Auto-Learn Workflow
+                </label>
+              </div>
+              <p className="text-[11px] text-stone-500 dark:text-zinc-400">
+                {evoState.userProfile.transparencyNote}
+              </p>
+
+              <div className="grid grid-cols-2 gap-2 text-xs">
+                <div>
+                  <label className="block text-stone-500 mb-1">Learned Preferred OS</label>
+                  <select
+                    value={evoState.userProfile.preferredOS}
+                    onChange={(e) =>
+                      void updateEvolutionConfigUnified({ preferredOS: e.target.value as any }).then(setEvoState)
+                    }
+                    className="w-full px-2.5 py-1.5 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded"
+                  >
+                    <option value="unified">Unified Workspace</option>
+                    <option value="scav">SCAV 10</option>
+                    <option value="ascent">ASCENT</option>
+                    <option value="panoptic">PANOPTIC</option>
+                    <option value="forager">FORAGER</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-stone-500 mb-1">Reading Register</label>
+                  <select
+                    value={evoState.userProfile.readingRegister}
+                    onChange={(e) =>
+                      void updateEvolutionConfigUnified({ readingRegister: e.target.value as any }).then(setEvoState)
+                    }
+                    className="w-full px-2.5 py-1.5 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded"
+                  >
+                    <option value="simple">Simple / Direct</option>
+                    <option value="standard">Standard</option>
+                    <option value="professional">Professional Brief</option>
+                    <option value="academic">Academic Rigour</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="text-xs space-y-1">
+                <div className="font-semibold text-stone-700 dark:text-zinc-300">Observed Research Domains</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {evoState.userProfile.topTopics.length === 0 ? (
+                    <span className="text-stone-400">Run queries or open cases to learn active subjects.</span>
+                  ) : (
+                    evoState.userProfile.topTopics.slice(0, 6).map((t) => (
+                      <span key={t.topic} className="px-2 py-0.5 border border-stone-200 dark:border-zinc-700 rounded text-[11px]">
+                        {t.topic} ({t.count})
+                      </span>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div className="flex justify-end pt-1">
+                <button
+                  type="button"
+                  onClick={() => void updateEvolutionConfigUnified({ resetLearnedProfile: true }).then(setEvoState)}
+                  className="text-xs text-red-600 dark:text-red-400 hover:underline font-medium"
+                >
+                  Reset Learned Preferences
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Nervous System Bus */}
+          <div className="p-5 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-3">
+            <h3 className="text-sm font-semibold text-stone-900 dark:text-zinc-100">
+              Inter-Module Nervous System Bus ({evoState.nervousBus.length} events)
+            </h3>
+            {evoState.nervousBus.length === 0 ? (
+              <p className="text-xs text-stone-500">No cross-module signals logged yet. Run Audio, WIT, Picture Finder, or University Seeker.</p>
+            ) : (
+              <div className="space-y-1.5 max-h-60 overflow-y-auto text-xs">
+                {evoState.nervousBus.slice(0, 25).map((ev) => (
+                  <div key={ev.id} className="p-2 border border-stone-200 dark:border-zinc-800 rounded flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="font-mono text-[11px] text-blue-700 dark:text-blue-400">
+                        {ev.fromModule} -&gt; {ev.toModule}
+                      </span>{' '}
+                      <span className="text-stone-700 dark:text-zinc-300">{ev.summary}</span>
+                    </div>
+                    <span className="font-mono-tabular text-[11px] text-stone-400">
+                      {new Date(ev.at).toLocaleTimeString()}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* SECTION 1: DECLARATIVE JSON UPGRADE STUDIO */}
+      {subTab === 'packs' && (
+      <section className="p-6 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1 max-w-2xl">
+            <h2 className="text-xl font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-2">
+              <FileJson className="w-5 h-5 text-blue-600" />
+              Declarative JSON Upgrade Studio
+            </h2>
+            <p className="text-xs text-stone-500 dark:text-zinc-400">
+              Upgrade connectors, checklists, NLP wordlists, prompt templates, and themes with safe, data-only JSON packs—without rebuilding the app or APK.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-blue-700 text-white rounded-md hover:bg-blue-800 whitespace-nowrap"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              Import JSON Pack / Bundle
+            </button>
+            {packs.length > 0 && (
+              <button
+                onClick={() =>
+                  handleDownloadJson(
+                    {
+                      format: 'scavenger-pack-bundle',
+                      packageVersion: 1,
+                      exportedAt: new Date().toISOString(),
+                      packages: packs,
+                    },
+                    'scavenger-upgrade-bundle.json'
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-stone-300 dark:border-zinc-700 rounded-md hover:bg-stone-50 dark:hover:bg-zinc-800 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Export All Packs
+              </button>
+            )}
+            <button
+              onClick={() => setShowPasteBox((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-stone-300 dark:border-zinc-700 rounded-md hover:bg-stone-50 dark:hover:bg-zinc-800 whitespace-nowrap"
+            >
+              <Clipboard className="w-3.5 h-3.5" />
+              {showPasteBox ? 'Close Paste' : 'Paste JSON / Stream'}
+            </button>
+            <button
+              onClick={() => setShowCreator((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900 rounded-md hover:opacity-90 whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {showCreator ? 'Close Builder' : 'Build Pack in UI'}
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept=".json,application/json"
+              onChange={handleImportPackFile}
+              className="hidden"
+            />
+          </div>
+        </div>
+
+        {showPasteBox && (
+          <div className="p-4 bg-stone-50 dark:bg-zinc-950 border border-stone-200 dark:border-zinc-800 rounded-md space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-stone-800 dark:text-zinc-200">
+                Paste Single JSON Pack, Nested Bundle, or Concatenated Multi-JSON Stream ({'}{'})
+              </span>
+              <span className="text-[11px] text-stone-500 dark:text-zinc-400">
+                Supports `scavenger-pack`, `scavenger-pack-bundle`, `data.packages`, and `scavenger-core-repair` logs
+              </span>
+            </div>
+            <textarea
+              value={pastedJson}
+              onChange={(e) => setPastedJson(e.target.value)}
+              rows={5}
+              placeholder='Paste JSON here (including multiple back-to-back objects {...}{...})...'
+              className="w-full p-2.5 text-xs font-mono bg-white dark:bg-zinc-900 border border-stone-300 dark:border-zinc-700 rounded-md"
+            />
+            <div className="flex items-center justify-end gap-2">
+              <button
+                onClick={() => setPastedJson('')}
+                className="px-3 py-1.5 text-xs border border-stone-300 dark:border-zinc-700 rounded-md"
+              >
+                Clear
+              </button>
+              <button
+                onClick={handleImportPastedJson}
+                disabled={!pastedJson.trim()}
+                className="px-4 py-1.5 text-xs font-semibold bg-blue-700 text-white rounded-md hover:bg-blue-800 disabled:opacity-50"
+              >
+                Validate & Install Pasted JSON
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Starter Pack Downloads */}
+        <div className="p-3.5 bg-stone-50 dark:bg-zinc-950 border border-stone-200 dark:border-zinc-800 rounded-md flex flex-wrap items-center justify-between gap-3 text-xs">
+          <span className="text-stone-600 dark:text-zinc-300 font-medium">
+            Download starter JSON examples or apply official ecosystem bundles:
+          </span>
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const res = await fetch('/ascent-ecosystem-upgrade-pack.json');
+                  if (!res.ok) throw new Error('Could not load /ascent-ecosystem-upgrade-pack.json');
+                  const txt = await res.text();
+                  installFromText(txt);
+                } catch (e: any) {
+                  setPackErr(e?.message || 'Failed to install ASCENT upgrade bundle.');
+                }
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 border border-emerald-600 bg-emerald-700 text-white rounded hover:bg-emerald-800 font-semibold whitespace-nowrap"
+            >
+              <CheckCircle2 className="w-3 h-3" />
+              Install ASCENT Ecosystem Pack
+            </button>
+            <a
+              href="/ascent-ecosystem-upgrade-pack.json"
+              download="ascent-ecosystem-upgrade-pack.json"
+              className="inline-flex items-center gap-1 px-2.5 py-1 border border-emerald-600 text-emerald-700 dark:text-emerald-400 bg-white dark:bg-zinc-900 rounded hover:bg-emerald-50 dark:hover:bg-emerald-950/30 font-semibold whitespace-nowrap"
+            >
+              <Download className="w-3 h-3" />
+              ASCENT Bundle (.json)
+            </a>
+            <button
+              onClick={() =>
+                handleDownloadJson(
+                  {
+                    format: 'scavenger-pack-bundle',
+                    packageVersion: 1,
+                    bundleName: 'SCAVENGER Complete Platform Upgrade Package (Unified TradingView Workspace + Regenerative QR)',
+                    exportedAt: new Date().toISOString(),
+                    packages: Object.values(STARTER_PACK_EXAMPLES),
+                  },
+                  'scavenger-complete-upgrade-bundle.json'
+                )
+              }
+              className="inline-flex items-center gap-1 px-2.5 py-1 border border-blue-600 text-blue-700 dark:text-blue-400 bg-white dark:bg-zinc-900 rounded hover:bg-blue-50 dark:hover:bg-blue-950/30 font-semibold whitespace-nowrap"
+            >
+              <Download className="w-3 h-3" />
+              Complete Upgrade Bundle (.json)
+            </button>
+            {Object.entries(STARTER_PACK_EXAMPLES).map(([key, tpl]) => (
+              <button
+                key={key}
+                onClick={() => handleDownloadJson(tpl, `scavenger-${key}.json`)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 rounded hover:bg-stone-100 dark:hover:bg-zinc-800 whitespace-nowrap"
+              >
+                <Download className="w-3 h-3" />
+                {key}.json
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {packMsg && (
+          <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-800 rounded-md text-xs text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{packMsg}</span>
+          </div>
+        )}
+        {packErr && (
+          <div className="p-3 bg-red-50 dark:bg-red-950/30 border border-red-300 dark:border-red-800 rounded-md text-xs text-red-800 dark:text-red-300 flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{packErr}</span>
+          </div>
+        )}
+
+        {/* Inline JSON Pack Builder */}
+        {showCreator && (
+          <div className="p-4 border border-stone-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 rounded-lg space-y-3 text-xs">
+            <div className="font-semibold text-stone-900 dark:text-zinc-100">
+              Create Safe Data-Only Upgrade Pack
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-stone-500 dark:text-zinc-400 mb-1">Pack Type</label>
+                <select
+                  value={creatorType}
+                  onChange={(e) => setCreatorType(e.target.value as any)}
+                  className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-stone-300 dark:border-zinc-700 rounded-md"
+                >
+                  <option value="research-connector">Custom HTTPS Research Connector</option>
+                  <option value="framework">Custom Investigation Checklist</option>
+                  <option value="nlp-ruleset">Custom NLP Framing & Omission Wordlist</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-stone-500 dark:text-zinc-400 mb-1">Pack Name</label>
+                <input
+                  value={creatorName}
+                  onChange={(e) => setCreatorName(e.target.value)}
+                  placeholder="e.g., EU Procurement Registry Search"
+                  className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-stone-300 dark:border-zinc-700 rounded-md"
+                />
+              </div>
+            </div>
+
+            {creatorType === 'research-connector' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="sm:col-span-2">
+                  <label className="block text-stone-500 dark:text-zinc-400 mb-1">
+                    HTTPS Endpoint URL (must contain {'{query}'})
+                  </label>
+                  <input
+                    value={connUrl}
+                    onChange={(e) => setConnUrl(e.target.value)}
+                    className="w-full px-3 py-2 font-mono bg-white dark:bg-zinc-900 border border-stone-300 dark:border-zinc-700 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-stone-500 dark:text-zinc-400 mb-1">
+                    Items Array Path (e.g. results or query.search)
+                  </label>
+                  <input
+                    value={connItemsPath}
+                    onChange={(e) => setConnItemsPath(e.target.value)}
+                    className="w-full px-3 py-2 font-mono bg-white dark:bg-zinc-900 border border-stone-300 dark:border-zinc-700 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-stone-500 dark:text-zinc-400 mb-1">Title Field</label>
+                  <input
+                    value={connTitleField}
+                    onChange={(e) => setConnTitleField(e.target.value)}
+                    className="w-full px-3 py-2 font-mono bg-white dark:bg-zinc-900 border border-stone-300 dark:border-zinc-700 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-stone-500 dark:text-zinc-400 mb-1">URL Field</label>
+                  <input
+                    value={connUrlField}
+                    onChange={(e) => setConnUrlField(e.target.value)}
+                    className="w-full px-3 py-2 font-mono bg-white dark:bg-zinc-900 border border-stone-300 dark:border-zinc-700 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-stone-500 dark:text-zinc-400 mb-1">Text / Snippet Field</label>
+                  <input
+                    value={connTextField}
+                    onChange={(e) => setConnTextField(e.target.value)}
+                    className="w-full px-3 py-2 font-mono bg-white dark:bg-zinc-900 border border-stone-300 dark:border-zinc-700 rounded-md"
+                  />
+                </div>
+              </div>
+            )}
+
+            {creatorType === 'framework' && (
+              <div>
+                <label className="block text-stone-500 dark:text-zinc-400 mb-1">
+                  Checklist Stages (one per line)
+                </label>
+                <textarea
+                  rows={4}
+                  value={fwStagesText}
+                  onChange={(e) => setFwStagesText(e.target.value)}
+                  className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-stone-300 dark:border-zinc-700 rounded-md"
+                />
+              </div>
+            )}
+
+            {creatorType === 'nlp-ruleset' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-stone-500 dark:text-zinc-400 mb-1">
+                    Loaded Framing Terms (comma-separated)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={nlpLoadedText}
+                    onChange={(e) => setNlpLoadedText(e.target.value)}
+                    className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-stone-300 dark:border-zinc-700 rounded-md"
+                  />
+                </div>
+                <div>
+                  <label className="block text-stone-500 dark:text-zinc-400 mb-1">
+                    Omission / Baseline Watch Keywords (comma-separated)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={nlpOmissionText}
+                    onChange={(e) => setNlpOmissionText(e.target.value)}
+                    className="w-full px-3 py-2 bg-white dark:bg-zinc-900 border border-stone-300 dark:border-zinc-700 rounded-md"
+                  />
+                </div>
+              </div>
+            )}
+
+            <button
+              onClick={handleCreatePackInline}
+              className="px-4 py-2 bg-blue-700 text-white rounded-md font-semibold hover:bg-blue-800"
+            >
+              Validate & Activate Pack
+            </button>
+          </div>
+        )}
+
+        {/* Installed JSON Packs List */}
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-sm font-semibold text-stone-900 dark:text-zinc-100">
+              Installed Upgrade Packs ({packs.length})
+            </h3>
+            {packs.some((p) => p.type === 'research-connector') && (
+              <div className="flex items-center gap-2 text-xs">
+                <span className="text-stone-500 dark:text-zinc-400">Connector Test Query:</span>
+                <input
+                  value={connectorQuery}
+                  onChange={(e) => setConnectorQuery(e.target.value)}
+                  placeholder="Query for HTTPS connectors..."
+                  className="px-2.5 py-1 w-64 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
+                />
+              </div>
+            )}
+          </div>
+
+          {packs.length === 0 ? (
+            <p className="text-xs text-stone-500 dark:text-zinc-400 py-3">
+              No custom JSON packs installed yet. Download one of the starter JSON files above, edit it, or click "Build Pack in UI" to add capabilities without rebuilding.
+            </p>
+          ) : (
+            <div className="divide-y divide-stone-200 dark:divide-zinc-800 border border-stone-200 dark:border-zinc-800 rounded-lg">
+              {packs.map((pack) => (
+                <div key={pack.id} className="p-4 space-y-2 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <span className="font-semibold text-stone-900 dark:text-zinc-100 text-sm">
+                        {pack.name}
+                      </span>
+                      <span className="text-stone-500 dark:text-zinc-400 ml-2 font-mono-tabular">
+                        {pack.type} · v{pack.version} · {pack.enabled ? 'Enabled' : 'Paused'}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        disabled={!pack.enabled || runningPackId === pack.id}
+                        onClick={() => handleExecutePack(pack)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-700 text-white rounded hover:bg-blue-800 disabled:opacity-45 font-medium"
+                      >
+                        <Play className="w-3 h-3" />
+                        {runningPackId === pack.id
+                          ? 'Running...'
+                          : pack.type === 'research-connector'
+                          ? 'Search & Ingest'
+                          : pack.type === 'nlp-ruleset'
+                          ? 'Scan Case Docs'
+                          : pack.type === 'framework'
+                          ? 'Open Checklist'
+                          : pack.type === 'teaching-module'
+                          ? 'Open in Coach'
+                          : 'Apply'}
+                      </button>
+                      <button
+                        onClick={() =>
+                          persistPacks(
+                            packs.map((p) =>
+                              p.id === pack.id ? { ...p, enabled: !p.enabled } : p
+                            )
+                          )
+                        }
+                        className="px-2.5 py-1.5 border border-stone-300 dark:border-zinc-700 rounded hover:bg-stone-50 dark:hover:bg-zinc-800"
+                      >
+                        {pack.enabled ? 'Disable' : 'Enable'}
+                      </button>
+                      <button
+                        onClick={() => handleDownloadJson(pack, `${pack.id}.json`)}
+                        className="px-2.5 py-1.5 border border-stone-300 dark:border-zinc-700 rounded hover:bg-stone-50 dark:hover:bg-zinc-800"
+                      >
+                        Export JSON
+                      </button>
+                      <button
+                        onClick={() =>
+                          persistPacks(packs.filter((p) => p.id !== pack.id))
+                        }
+                        aria-label={`Remove ${pack.name}`}
+                        className="p-1.5 text-stone-400 hover:text-red-600"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {activeChecklistId === pack.id && pack.type === 'framework' && (
+                    <div className="mt-2 p-3 bg-stone-50 dark:bg-zinc-950 border border-stone-200 dark:border-zinc-800 rounded space-y-2">
+                      <div className="font-semibold text-stone-800 dark:text-zinc-200">
+                        {pack.data.title}
+                      </div>
+                      {(pack.data.stages || []).map((stage: string, idx: number) => {
+                        const ck = `${pack.id}_${idx}`;
+                        return (
+                          <label key={ck} className="flex items-start gap-2 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(checkedStages[ck])}
+                              onChange={(e) =>
+                                setCheckedStages((prev) => ({
+                                  ...prev,
+                                  [ck]: e.target.checked,
+                                }))
+                              }
+                              className="mt-0.5"
+                            />
+                            <span
+                              className={
+                                checkedStages[ck]
+                                  ? 'line-through text-stone-400 dark:text-zinc-500'
+                                  : 'text-stone-700 dark:text-zinc-300'
+                              }
+                            >
+                              {stage}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {nlpScanOutput && (
+            <div className="p-4 bg-stone-50 dark:bg-zinc-950 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-2 text-xs">
+              <div className="font-semibold text-stone-900 dark:text-zinc-100">
+                NLP Ruleset Scan Results — {nlpScanOutput.packName}
+              </div>
+              {nlpScanOutput.matches.map((m, idx) => (
+                <div key={idx} className="py-1.5 border-t border-stone-200 dark:border-zinc-800">
+                  <div className="font-medium text-stone-800 dark:text-zinc-200">{m.docTitle}</div>
+                  <div className="text-stone-600 dark:text-zinc-400">
+                    Loaded terms: {m.loadedHits.join(', ') || 'None'} · Baseline/omission terms:{' '}
+                    {m.omissionHits.join(', ') || 'None'}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </section>
+      )}
+
+      {/* SECTION 2: SYSTEM DIAGNOSIS & AI BUILDER HANDOFF */}
+      {subTab === 'diagnosis' && (
+      <section className="p-6 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-6">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="space-y-1 max-w-2xl">
+            <h2 className="text-xl font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-2">
+              <Stethoscope className="w-5 h-5 text-emerald-600" />
+              System Diagnosis & AI Builder Handoff
+            </h2>
+            <p className="text-xs text-stone-500 dark:text-zinc-400">
+              Diagnose live gaps, log exact bugs or improvements you want built, and compile a structured instruction report ready to send to any AI coding builder.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {onOpenCreatorBriefing && (
+              <button
+                onClick={onOpenCreatorBriefing}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 rounded-md hover:bg-emerald-50 dark:hover:bg-emerald-950/30 whitespace-nowrap"
+              >
+                Creator Briefing
+              </button>
+            )}
+            <button
+              onClick={() => setDiagRefreshedAt(new Date().toISOString())}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900 rounded-md hover:opacity-90 whitespace-nowrap"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Refresh Live Diagnosis
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleRunFullSelfUpgradeLoop()}
+              disabled={isRunningSelfLoop}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-md hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              {isRunningSelfLoop ? 'Feeding Report & Upgrading...' : 'Feed Report Into Self & Auto-Upgrade'}
+            </button>
+          </div>
+        </div>
+
+        {evoMsg && (
+          <div className="p-3 border border-emerald-200 dark:border-emerald-900 bg-emerald-50/60 dark:bg-emerald-950/20 rounded-lg text-xs text-stone-800 dark:text-zinc-200">
+            {evoMsg}
+          </div>
+        )}
+
+        {selfLoopResult && (
+          <div className="p-4 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-sm text-stone-900 dark:text-zinc-100">
+                Closed-Loop Execution Result
+              </span>
+              <span className="text-stone-500 dark:text-zinc-400 font-mono-tabular">
+                {selfLoopResult.diagnosisSummary} · {selfLoopResult.academicMaterialsAdded} paper(s) · {selfLoopResult.autoUpgradedItems.length} upgrade(s) installed
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="p-3 border border-stone-200 dark:border-zinc-800 rounded-md space-y-1.5">
+                <div className="font-semibold text-emerald-700 dark:text-emerald-400">
+                  Validated &amp; Ingested Live ({selfLoopResult.autoUpgradedItems.length})
+                </div>
+                {selfLoopResult.autoUpgradedItems.length === 0 ? (
+                  <p className="text-stone-500 dark:text-zinc-400">All declarative JSON modules already installed.</p>
+                ) : (
+                  <ul className="space-y-1 text-stone-700 dark:text-zinc-300">
+                    {selfLoopResult.autoUpgradedItems.map((it) => (
+                      <li key={it.packId}>
+                        <strong>{it.packName}</strong> ({it.type}) — {it.detail}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="p-3 border border-stone-200 dark:border-zinc-800 rounded-md space-y-1.5">
+                <div className="font-semibold text-amber-700 dark:text-amber-400">
+                  Flagged for Code / APK Rebuild ({selfLoopResult.codeRebuildItems.length})
+                </div>
+                {selfLoopResult.codeRebuildItems.length === 0 ? (
+                  <p className="text-stone-500 dark:text-zinc-400">No code-level rebuild items pending.</p>
+                ) : (
+                  <ul className="space-y-1 text-stone-700 dark:text-zinc-300">
+                    {selfLoopResult.codeRebuildItems.map((it, i) => (
+                      <li key={i}>
+                        <strong>[{it.priority.toUpperCase()}] {it.area}</strong> — {it.reason}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Automated Checks Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {diagnosis.checks.map((chk) => (
+            <div
+              key={chk.id}
+              className="p-3.5 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-1 text-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold text-stone-900 dark:text-zinc-100">{chk.area}</span>
+                <span
+                  className={`font-semibold uppercase ${
+                    chk.status === 'pass'
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : chk.status === 'warning'
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-red-700 dark:text-red-400'
+                  }`}
+                >
+                  {chk.status}
+                </span>
+              </div>
+              <p className="text-stone-700 dark:text-zinc-300">{chk.summary}</p>
+              <p className="text-stone-500 dark:text-zinc-400">{chk.recommendation}</p>
+            </div>
+          ))}
+        </div>
+
+        {/* Specify Fix / Improvement Form */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-2 border-t border-stone-200 dark:border-zinc-800">
+          <div className="lg:col-span-5 space-y-3 text-xs">
+            <h3 className="text-sm font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-1.5">
+              <Layers className="w-4 h-4 text-blue-600" />
+              Specify Fix or New Feature to Send
+            </h3>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-stone-500 dark:text-zinc-400 mb-1">Target Module</label>
+                <input
+                  value={specArea}
+                  onChange={(e) => setSpecArea(e.target.value)}
+                  placeholder="e.g., SourcesTab, APK Export..."
+                  className="w-full px-2.5 py-1.5 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
+                />
+              </div>
+              <div>
+                <label className="block text-stone-500 dark:text-zinc-400 mb-1">Type</label>
+                <select
+                  value={specType}
+                  onChange={(e) => setSpecType(e.target.value as any)}
+                  className="w-full px-2.5 py-1.5 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
+                >
+                  <option value="feature_request">Feature Request</option>
+                  <option value="bug_fix">Bug Fix</option>
+                  <option value="ux_improvement">UI/UX Improvement</option>
+                  <option value="json_connector">New JSON Connector</option>
+                  <option value="performance">Performance / Reliability</option>
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-stone-500 dark:text-zinc-400 mb-1">Priority</label>
+              <select
+                value={specPriority}
+                onChange={(e) => setSpecPriority(e.target.value as any)}
+                className="w-full px-2.5 py-1.5 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
+              >
+                <option value="critical">Critical</option>
+                <option value="high">High</option>
+                <option value="medium">Medium</option>
+                <option value="low">Low</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-stone-500 dark:text-zinc-400 mb-1">
+                What needs fixing or is missing?
+              </label>
+              <textarea
+                rows={2}
+                value={specObserved}
+                onChange={(e) => setSpecObserved(e.target.value)}
+                placeholder="Describe the exact problem or limitation observed..."
+                className="w-full px-2.5 py-1.5 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
+              />
+            </div>
+
+            <div>
+              <label className="block text-stone-500 dark:text-zinc-400 mb-1">
+                Specific improvement / expected behavior
+              </label>
+              <textarea
+                rows={2}
+                value={specExpected}
+                onChange={(e) => setSpecExpected(e.target.value)}
+                placeholder="Describe precisely what the app should do after the fix..."
+                className="w-full px-2.5 py-1.5 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
+              />
+            </div>
+
+            <div>
+              <label className="block text-stone-500 dark:text-zinc-400 mb-1">
+                Acceptance criteria (optional)
+              </label>
+              <input
+                value={specCriteria}
+                onChange={(e) => setSpecCriteria(e.target.value)}
+                placeholder="e.g., Works offline in APK and exports clean CSV"
+                className="w-full px-2.5 py-1.5 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
+              />
+            </div>
+
+            <button
+              disabled={!specObserved.trim() || !specExpected.trim()}
+              onClick={handleAddCustomSpec}
+              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 bg-blue-700 text-white rounded-md font-semibold hover:bg-blue-800 disabled:opacity-45"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Spec to Handoff Report
+            </button>
+
+            {customSpecs.length > 0 && (
+              <div className="space-y-2 pt-2">
+                <div className="font-semibold text-stone-700 dark:text-zinc-300">
+                  Queued Improvements ({customSpecs.length})
+                </div>
+                {customSpecs.map((sp) => (
+                  <div
+                    key={sp.id}
+                    className="p-2.5 border border-stone-200 dark:border-zinc-800 rounded flex items-start justify-between gap-2"
+                  >
+                    <div>
+                      <div className="font-semibold text-stone-900 dark:text-zinc-100">
+                        [{sp.priority.toUpperCase()}] {sp.moduleArea}
+                      </div>
+                      <div className="text-stone-600 dark:text-zinc-400">{sp.expected}</div>
+                    </div>
+                    <button
+                      onClick={() =>
+                        persistSpecs(customSpecs.filter((x) => x.id !== sp.id))
+                      }
+                      aria-label="Remove improvement spec"
+                      className="text-stone-400 hover:text-red-600 shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Right Column: Target AI Builder Selector & Compiled Handoff */}
+          <div className="lg:col-span-7 space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h3 className="text-sm font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-1.5">
+                <Code2 className="w-4 h-4 text-blue-600" />
+                AI Builder Instruction Report
+              </h3>
+              <div className="flex items-center gap-2">
+                <span className="text-stone-500 dark:text-zinc-400">Target AI Builder:</span>
+                <select
+                  value={targetBuilder}
+                  onChange={(e) => setTargetBuilder(e.target.value as AiBuilderTarget)}
+                  className="px-2.5 py-1.5 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md font-medium"
+                >
+                  {(Object.keys(AI_BUILDER_URLS) as AiBuilderTarget[]).map((b) => (
+                    <option key={b} value={b}>
+                      {b}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <pre className="p-4 bg-stone-50 dark:bg-zinc-950 border border-stone-200 dark:border-zinc-800 rounded-lg font-mono text-[11px] leading-relaxed whitespace-pre-wrap max-h-96 overflow-y-auto text-stone-800 dark:text-zinc-200">
+              {handoffMarkdown}
+            </pre>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                onClick={handleCopyPrompt}
+                className="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-700 text-white rounded-md font-semibold hover:bg-blue-800 whitespace-nowrap"
+              >
+                {copiedPrompt ? <Check className="w-3.5 h-3.5" /> : <Clipboard className="w-3.5 h-3.5" />}
+                {copiedPrompt ? 'Copied Builder Prompt' : `Copy Prompt for ${targetBuilder}`}
+              </button>
+
+              <button
+                onClick={() =>
+                  handleDownloadMarkdown(
+                    handoffMarkdown,
+                    `SCAVENGER_Builder_Handoff_${new Date().toISOString().slice(0, 10)}.md`
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-stone-300 dark:border-zinc-700 rounded-md hover:bg-stone-50 dark:hover:bg-zinc-800 font-medium whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Download Report (.md)
+              </button>
+
+              <button
+                onClick={() =>
+                  handleDownloadJson(
+                    { targetBuilder, diagnosis, activeCaseTitle: activeCase.title },
+                    `SCAVENGER_Diagnosis_${new Date().toISOString().slice(0, 10)}.json`
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-stone-300 dark:border-zinc-700 rounded-md hover:bg-stone-50 dark:hover:bg-zinc-800 font-medium whitespace-nowrap"
+              >
+                <FileJson className="w-3.5 h-3.5" />
+                Download Spec (.json)
+              </button>
+
+              {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+                <button
+                  onClick={handleNativeShare}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 border border-stone-300 dark:border-zinc-700 rounded-md hover:bg-stone-50 dark:hover:bg-zinc-800 font-medium whitespace-nowrap"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  Share
+                </button>
+              )}
+
+              {builderUrl && (
+                <a
+                  href={builderUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={handleCopyPrompt}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900 rounded-md font-semibold hover:opacity-90 whitespace-nowrap"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  Open {targetBuilder}
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              )}
+            </div>
+
+            <div className="pt-1 text-[11px] text-stone-500 dark:text-zinc-400">
+              Tip: Clicking <strong>Open {targetBuilder}</strong> copies the diagnostic instruction prompt to your clipboard so you can paste or attach the downloaded <code>.md</code> / <code>.json</code> brief right away.{' '}
+              <button
+                type="button"
+                onClick={() => onNavigate('apk')}
+                className="text-blue-700 dark:text-blue-400 hover:underline font-medium"
+              >
+                Also available in Download APK →
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+      )}
+    </div>
+  );
+};

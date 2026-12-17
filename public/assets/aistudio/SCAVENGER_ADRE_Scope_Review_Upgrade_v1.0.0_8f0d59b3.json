@@ -1,0 +1,13 @@
+{
+  "format": "scavenger-pack",
+  "packageVersion": 1,
+  "id": "scavenger-adre-scope-review",
+  "name": "SCAVENGER ADRE Scope Review Correction",
+  "version": "1.0.0",
+  "type": "template",
+  "description": "Documents the corrected conservative handling of repeated JavaScript function names. The executable detector correction is included in the companion integrated HTML build.",
+  "payload": {
+    "title": "ADRE — Repeated Function Name Scope Review",
+    "prompt": "When reviewing repeated JavaScript function names, do not classify a repeated name as a defect solely because it appears more than once in concatenated source text. First establish each declaration's enclosing lexical/function scope and script or module context using a JavaScript parser. Treat declarations in separate IIFEs or independent function scopes as separate unless evidence proves otherwise. If scope cannot be established, classify the result as REQUIRES_SCOPE_REVIEW, not as a defect. Record exact source locations, enclosing scopes, parser limitations, and counter-evidence. Do not propose edits until a genuine same-scope conflict or other concrete failure is demonstrated. Never execute imported source code during static analysis."
+  }
+}

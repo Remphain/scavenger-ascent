@@ -1,0 +1,27 @@
+{
+  "format": "scavenger-pack",
+  "packageVersion": 1,
+  "id": "scavenger-autonomous-inspector-upgrade",
+  "name": "SCAVENGER — Autonomous App Inspector & Upgrade Generator",
+  "version": "1.0.0",
+  "type": "ui-customizer",
+  "data": {
+    "appTitle": "SCAVENGER · Autonomous Desk",
+    "subtitle": "Self-inspecting intelligence workbench with automated JSON upgrade synthesis.",
+    "coachTip": "Tap 'Run Autonomous Inspection' to diagnose platform gaps and auto-generate the exact JSON upgrade needed to better the app.",
+    "autonomousEngine": {
+      "active": true,
+      "mode": "hybrid-autonomous",
+      "inspectIntervalMs": 60000,
+      "capabilities": [
+        "Inspect CSP & offline single-file APK integrity",
+        "Inspect mobile viewport & alert banner status",
+        "Inspect active research connectors and primary record adapters",
+        "Inspect narrative omission lexicons and bias triggers",
+        "Inspect causal rigor & kill conditions",
+        "Synthesize validated declarative JSON upgrade packs",
+        "Autonomously install synthesized packs into active state"
+      ]
+    }
+  }
+}

@@ -1,0 +1,187 @@
+{
+  "format": "scavenger-pack-bundle",
+  "packageVersion": 1,
+  "bundleName": "SCAVENGER Complete Platform Upgrade Package (Unified TradingView Workspace + Regenerative QR)",
+  "createdAt": "2026-12-14T00:05:00.000Z",
+  "packages": [
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "theme-tradingview-clean",
+      "name": "SCAVENGER TradingView-Inspired Clean Workspace Palette",
+      "version": "1.2.0",
+      "type": "theme",
+      "data": {
+        "--bg": "#131722",
+        "--fg": "#D1D4DC",
+        "--mut": "#787B86",
+        "--card": "#1E222D",
+        "--bd": "#2A2E39",
+        "--ac": "#2962FF",
+        "--ok": "#089981",
+        "--bad": "#F23645",
+        "--warn": "#F59E0B"
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "scavenger-regenerative-qr-distribution",
+      "name": "SCAVENGER Regenerative QR Distribution System",
+      "version": "1.2.0",
+      "type": "qr-distribution",
+      "data": {
+        "title": "SCAVENGER Permanent Web & PWA QR Distribution",
+        "permanentUrl": "https://ais-pre-xgdlsrxozcfkf7vlogl6rt-462961510482.europe-west2.run.app",
+        "redirectMode": "web-app",
+        "redirectTargetUrl": "",
+        "defaultSourceTag": "qr-field",
+        "releaseVersion": "10.2.0-unified",
+        "trackingEnabled": true,
+        "installGuidance": "Scan QR on any phone to launch SCAVENGER directly in the mobile browser, then tap Install SCAVENGER or Add to Home Screen. Updates roll out automatically without changing the QR code."
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "connector-openalex-works",
+      "name": "OpenAlex Academic Search Connector",
+      "version": "1.0.0",
+      "type": "research-connector",
+      "data": {
+        "title": "OpenAlex Works API",
+        "endpointUrl": "https://api.openalex.org/works?search={query}&per-page=5",
+        "itemsPath": "results",
+        "titleField": "title",
+        "urlField": "id",
+        "textField": "title",
+        "dateField": "publication_year",
+        "category": "academic"
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "framework-retail-supplier-audit",
+      "name": "Supplier & Media Disruption Audit",
+      "version": "1.0.0",
+      "type": "framework",
+      "data": {
+        "title": "Supplier Disruption & Pricing Audit Checklist",
+        "stages": [
+          "Confirm exact contract or invoice dates before comparing commentary",
+          "Verify whether public filings or trade notices mention capacity limits",
+          "Check at least 2 independent categories (trade record + local news)",
+          "Record what price/delivery explanation would disprove foul play"
+        ]
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "nlp-narrative-watch-terms",
+      "name": "Media Boycott & Rhetorical Framing Lexicon",
+      "version": "1.0.0",
+      "type": "nlp-ruleset",
+      "data": {
+        "title": "Boycott & Editorial Framing Watchlist",
+        "loadedTerms": [
+          "silenced",
+          "blacklisted",
+          "propaganda",
+          "colluded",
+          "regime",
+          "weaponized",
+          "cover-up"
+        ],
+        "omissionKeywords": [
+          "appeal",
+          "regulator",
+          "advertising",
+          "suspension",
+          "compliance",
+          "court"
+        ]
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "template-news-boycott-probe",
+      "name": "News Boycott & Narrative Distortion Probe",
+      "version": "1.0.0",
+      "type": "template",
+      "data": {
+        "title": "Media Boycotts & Outlet Restrictions",
+        "prompt": "What documented advertiser boycotts, regulatory orders, or distribution bans occurred around this topic, and how do competing outlets frame or omit verified baseline facts?"
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "ui-field-desk-labels",
+      "name": "Field Desk Workspace Branding & Guidance",
+      "version": "1.2.0",
+      "type": "ui-customizer",
+      "data": {
+        "appTitle": "SCAVENGER \u00b7 Unified Desk",
+        "subtitle": "Custom workspace banner note loaded cleanly from JSON without rebuilding.",
+        "coachTip": "Always verify primary dates before approving media claims."
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "scavenger-collapsible-hero-upgrade",
+      "name": "SCAVENGER \u2014 Collapsible Workspace Progress Hero",
+      "version": "1.0.0",
+      "type": "ui-customizer",
+      "data": {
+        "heroMin": true,
+        "defaultMinimized": true,
+        "coachTip": "Minimizes the workspace progress alert banner into a sleek, expandable bar so it never blocks your mobile view."
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "scavenger-html-to-apk-builder",
+      "name": "SCAVENGER — HTML to APK Builder & Autonomous Upgrade Studio",
+      "version": "1.0.0",
+      "type": "apk-builder",
+      "data": {
+        "tabName": "HTML to APK Builder",
+        "tabKey": "apk_builder",
+        "appTitle": "SCAVENGER Intelligence Engine",
+        "defaultPackageName": "com.scavenger.intelligence",
+        "versionCode": 103,
+        "versionName": "10.2.1",
+        "orientation": "sensor",
+        "entryHtml": "index.html",
+        "targetApp": {
+          "name": "Free HTML to APK (Google Play)",
+          "fields": {
+            "appName": "SCAVENGER",
+            "packageName": "com.scavenger.intelligence",
+            "entryFile": "index.html",
+            "enableJavaScript": true,
+            "enableDomStorage": true
+          }
+        }
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "scavenger-autonomous-inspector-upgrade",
+      "name": "SCAVENGER — Autonomous App Inspector & Upgrade Generator",
+      "version": "1.0.0",
+      "type": "ui-customizer",
+      "data": {
+        "appTitle": "SCAVENGER · Autonomous Desk",
+        "subtitle": "Self-inspecting intelligence workbench with automated JSON upgrade synthesis.",
+        "coachTip": "Tap 'Run Autonomous Inspection' to diagnose platform gaps and auto-generate the exact JSON upgrade needed to better the app."
+      }
+    }
+  ]
+}

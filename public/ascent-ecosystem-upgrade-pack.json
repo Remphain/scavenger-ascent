@@ -1,0 +1,297 @@
+{
+  "format": "scavenger-pack-bundle",
+  "packageVersion": 1,
+  "bundleId": "ascent-unified-intelligence-ecosystem-v1",
+  "bundleName": "ASCENT — Unified Intelligence Ecosystem & Interactive Assistant Upgrade Package",
+  "version": "1.1.0",
+  "exportedAt": "2026-12-16T00:00:00.000Z",
+  "manifest": {
+    "applicationIdentity": "ASCENT Unified Intelligence Ecosystem & Interactive Assistant",
+    "parentFramework": "SCAVENGER Investigative Operating System",
+    "schemaVersion": 2,
+    "modulesIncluded": [
+      "1. Intelligence Overview & Connected Architecture",
+      "2. Interactive Intelligence Assistant & Conversational Intent Engine",
+      "3. Intelligence Task Manager & Background Routine Scheduler",
+      "4. Trading Intelligence (XAUUSD, NAS100, US30, GER30 + Extensible)",
+      "5. Strategy Laboratory (Classical + 8 ICT Strategies, Walk-Forward & Monte Carlo)",
+      "6. Trading Desk & Independent Risk Intelligence",
+      "7. Weather, Air Quality & Pollen Intelligence (Open-Meteo)",
+      "8. Global 6-Sector Intelligence & 12-Specialist Disagreement Engine",
+      "9. Environmental & Hazard Monitoring (USGS, NASA EONET, GDACS)",
+      "10. Unified 9-Point Alert Centre (Deduplication, Escalation, Quiet-Hours Critical Bypass)",
+      "11. Browser Push & In-App Notification Delivery Ledger",
+      "12. SCAVENGER Research Workspace Bridge",
+      "13. Permanent Intelligence Archive & Snapshot Backup Bridge",
+      "14. Recommendation Centre & Controlled Rollback Queue",
+      "15. Permissions Governance, API Credentials & Capability Ledger"
+    ],
+    "dependencies": {
+      "runtime": ["node>=20", "express", "vite", "react", "typescript"],
+      "externalApis": [
+        "Open-Meteo Forecast & Air Quality (keyless)",
+        "USGS Earthquake GeoJSON & NASA EONET & GDACS RSS (keyless)",
+        "CISA KEV, UN News, BBC, NPR, DW, GDELT v2, OpenAlex (keyless)",
+        "The Guardian Open Platform (optional GUARDIAN_API_KEY in server secrets)",
+        "Yahoo Finance public chart endpoint + offline CSV/JSON OHLCV import"
+      ]
+    },
+    "configurationRequirements": [
+      "Optional GUARDIAN_API_KEY in server environment secrets enables full-text body retrieval in Global Monitor and FORAGER.",
+      "Explicit browser location opt-in required before saving device GPS coordinates.",
+      "Simulation-only v1: live brokerage execution is permanently disabled and Martingale/loss-recovery sizing is forbidden."
+    ]
+  },
+  "compatibility": {
+    "minScavengerVersion": "10.0.0",
+    "standaloneHtmlCompatible": true,
+    "pwaCompatible": true,
+    "preservesExistingCasesAndArchives": true,
+    "preservesExistingAdapters": true
+  },
+  "migrations": [
+    {
+      "id": "ascent_state_v1_atomic_store",
+      "description": "Initializes additive data/ascent_ecosystem.json store with snapshot backups in data/ascent_backups/ without altering existing cases or vault files.",
+      "reversible": true
+    }
+  ],
+  "validationResults": {
+    "typecheck": "verified via npm run lint / tsc --noEmit",
+    "regressionSuites": [
+      "scripts/test-standalone-archive.ts",
+      "scripts/test-workspace-archive.ts",
+      "scripts/test-ascent-ecosystem.ts"
+    ],
+    "safetyChecks": [
+      "Zero executable JavaScript in declarative pack payload",
+      "Live brokerage disabled invariant verified",
+      "Loss-recovery sizing rejection verified",
+      "Guardian credential absence degrades honestly without fake data"
+    ]
+  },
+  "rollbackInstructions": [
+    "1. Disable or remove ASCENT upgrade packs inside SCAVENGER Upgrade Centre -> JSON Upgrade Studio.",
+    "2. Restore prior data/ascent_ecosystem.json snapshot from data/ascent_backups/ if needed.",
+    "3. SCAVENGER investigation cases in data/vault/ and localStorage remain untouched and isolated."
+  ],
+  "packages": [
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "ascent-unified-ecosystem-ui-identity",
+      "name": "ASCENT — Unified Ecosystem Identity & Navigation Labels",
+      "version": "1.0.0",
+      "type": "ui-customizer",
+      "data": {
+        "appTitle": "SCAVENGER · ASCENT",
+        "subtitle": "ASCENT Unified Intelligence Ecosystem operating cleanly inside the SCAVENGER parent framework.",
+        "coachTip": "Simulation-only trading safety active. Evidence, counter-evidence, and multi-agent dissent are preserved before conclusions.",
+        "interfaceCrests": {
+          "ascent_hub": { "letter": "A", "motif": "ASCENT 12-Module Unified Hub", "accent": "#089981" }
+        }
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "ascent-framework-ict-and-risk-checklist",
+      "name": "ASCENT Trading & ICT Falsification Checklist",
+      "version": "1.0.0",
+      "type": "framework",
+      "data": {
+        "title": "ASCENT Decision Record & Independent Risk Gate",
+        "stages": [
+          "Separate raw OHLCV observation from structural interpretation (BOS/CHOCH/FVG/OB/Sweep)",
+          "Verify session timing and SMT divergence against paired benchmark index",
+          "Define explicit invalidation level and hard stop-loss before simulation entry",
+          "Verify risk <= 1% per trade and confirm NO-TRADE gate does not advise standing aside",
+          "Reject any post-loss / Martingale sizing increase; log subsequent outcome objectively"
+        ]
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "ascent-framework-multi-agent-corroboration",
+      "name": "ASCENT Multi-Agent & Alert 9-Point Audit",
+      "version": "1.0.0",
+      "type": "framework",
+      "data": {
+        "title": "Multi-Agent Disagreement & Syndication Check",
+        "stages": [
+          "Check originClusterKey and URL canonicalization to prevent duplicate wire syndication counting",
+          "Record specialist disagreements explicitly without forcing artificial consensus",
+          "Verify weather and environmental hazards against official WMO/USGS/NASA/GDACS references",
+          "Confirm all 9 alert fields are populated with knowns, unknowns, duration, and guidance"
+        ]
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "ascent-connector-usgs-earthquakes",
+      "name": "ASCENT USGS Significant Earthquakes Connector",
+      "version": "1.0.0",
+      "type": "research-connector",
+      "data": {
+        "title": "USGS Earthquake Hazards GeoJSON Feed",
+        "endpointUrl": "https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&limit=6&minmagnitude=4.5&orderby=time&q={query}",
+        "itemsPath": "features",
+        "titleField": "properties.title",
+        "urlField": "properties.url",
+        "textField": "properties.place",
+        "dateField": "properties.time",
+        "category": "primary_record"
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "ascent-connector-nasa-eonet",
+      "name": "ASCENT NASA EONET Natural Events Connector",
+      "version": "1.0.0",
+      "type": "research-connector",
+      "data": {
+        "title": "NASA EONET Open Hazards API",
+        "endpointUrl": "https://eonet.gsfc.nasa.gov/api/v3/events?status=open&limit=6&source={query}",
+        "itemsPath": "events",
+        "titleField": "title",
+        "urlField": "link",
+        "textField": "id",
+        "category": "institutional"
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "ascent-nlp-market-and-geopolitical-watchlist",
+      "name": "ASCENT Financial & Geopolitical Narrative Lexicon",
+      "version": "1.0.0",
+      "type": "nlp-ruleset",
+      "data": {
+        "title": "ASCENT Macro & Cyber Rhetoric Watchlist",
+        "loadedTerms": [
+          "guaranteed",
+          "imminent collapse",
+          "unstoppable rally",
+          "zero risk",
+          "panic",
+          "catastrophic",
+          "miracle",
+          "cover-up"
+        ],
+        "omissionKeywords": [
+          "drawdown",
+          "liquidity",
+          "spread",
+          "slippage",
+          "primary filing",
+          "correction",
+          "uncertainty",
+          "cve"
+        ]
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "ascent-teaching-ecosystem-guide",
+      "name": "ASCENT Operating Methodology & Risk Safety Curriculum",
+      "version": "1.0.0",
+      "type": "teaching-module",
+      "data": {
+        "title": "Operating the ASCENT Unified Intelligence Ecosystem",
+        "subtitle": "Practical workflow uniting SCAVENGER evidence verification with simulated trading analysis, risk governance, weather, hazards, and multi-agent checks.",
+        "lessons": [
+          {
+            "title": "1. Separate Observation, Interpretation, and Simulation Orders",
+            "tab": "ascent_hub",
+            "objective": "Prevent confirmation bias and keep live capital untouched during strategy validation.",
+            "steps": [
+              "Open ASCENT Ecosystem -> Trading Intel and load real OHLCV history or import CSV bars.",
+              "Test strategies in Strategy Lab checking Out-of-Sample stability, 3-fold Walk-Forward windows, and Monte Carlo drawdown bounds.",
+              "Submit simulated setups only with explicit invalidation, hard stop-loss, and fixed fractional risk within Independent Risk limits."
+            ],
+            "whyItMatters": "Strategy Lab rejects fragile overfit systems via NO-TRADE verdicts before simulation equity is risked.",
+            "pitfall": "Increasing trade size after consecutive losses (Martingale/loss-recovery) — automatically blocked by Independent Risk Intelligence."
+          },
+          {
+            "title": "2. Multi-Agent Dissent & Shared-Source Deduplication",
+            "tab": "ascent_hub",
+            "objective": "Avoid mistaking wire syndication repetition for independent corroboration.",
+            "steps": [
+              "Refresh Global Intelligence across all 6 sectors (Politics, Economics, Science, Cyber CISA KEV, Safety, Environment).",
+              "Generate a Multi-Agent Brief linked to your active SCAVENGER investigation.",
+              "Inspect Preserved Disagreements and Shared-Source Repetition Warnings before relying on summary narratives."
+            ],
+            "whyItMatters": "True specialist systems expose dissent and uncertainty rather than manufacturing consensus.",
+            "pitfall": "Assuming Guardian full-text search ran when GUARDIAN_API_KEY has not been configured in server secrets."
+          }
+        ],
+        "practicePrompts": [
+          {
+            "question": "How does Independent Risk Intelligence respond if an order requests larger position sizing after losses (Martingale)?",
+            "correct": "It automatically rejects the order and logs an immutable risk violation event",
+            "distractors": [
+              "It doubles risk automatically to recover prior drawdown",
+              "It prompts for live brokerage credentials",
+              "It deletes the Decision Record from history"
+            ],
+            "explanation": "forbidLossRecoverySizing is an immutable invariant inside ASCENT's Independent Risk Engine."
+          }
+        ],
+        "learningConcepts": [
+          {
+            "term": "Out-of-Sample & Walk-Forward Validation",
+            "subject": "Strategy Laboratory",
+            "level": "Intermediate",
+            "def": "Testing strategy expectancy across unseen chronological windows rather than tuning solely on historical in-sample bars."
+          },
+          {
+            "term": "Quiet-Hours Critical Bypass",
+            "subject": "Alert Centre",
+            "level": "Foundational",
+            "def": "During user quiet hours, informational alerts respect suppression while critical official safety warnings always bypass immediately."
+          }
+        ]
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "ascent-interactive-assistant-framework",
+      "name": "ASCENT Interactive Assistant & Conversational Intent Engine",
+      "version": "1.1.0",
+      "type": "framework",
+      "data": {
+        "title": "Interactive Assistant Conversational Intent & Routine Protocols",
+        "stages": [
+          "Parse natural-language command (Morning Briefing, Market Conditions, Global Weather, Trading Review, Weekly Dossier, Investigation)",
+          "Map prompt to deterministic operational module and verify data provenance",
+          "Distinguish live feeds from cached, historical, or unavailable services honestly",
+          "Execute structured response payload with metric cards, section items, and suggested actions",
+          "Log conversational audit entry and persist in assistant message ledger"
+        ]
+      }
+    },
+    {
+      "format": "scavenger-pack",
+      "packageVersion": 1,
+      "id": "ascent-task-scheduler-framework",
+      "name": "ASCENT Background Task Scheduler & Multi-Channel Alert Delivery",
+      "version": "1.1.0",
+      "type": "framework",
+      "data": {
+        "title": "Recurring Background Scheduling & Notification Verification",
+        "stages": [
+          "Inspect registered tasks on persistent Node background timer (~25s loop)",
+          "Check schedule intervals (interval in minutes, daily 24h time, or weekly day-of-week)",
+          "Execute due intelligence routines (Morning 07:00, Global Weather 180m, Evening 19:00, Weekly Mon 08:00)",
+          "Dispatch browser push and in-app notifications for critical and high threshold events with deduplication",
+          "Record execution logs with timestamp, durationMs, and data freshness metrics in persistent ledger"
+        ]
+      }
+    }
+  ]
+}

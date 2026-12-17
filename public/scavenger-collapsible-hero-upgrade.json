@@ -1,0 +1,14 @@
+{
+  "format": "scavenger-pack",
+  "packageVersion": 1,
+  "id": "scavenger-collapsible-hero-upgrade",
+  "name": "SCAVENGER — Collapsible Workspace Progress Hero",
+  "version": "1.0.0",
+  "type": "ui-customizer",
+  "data": {
+    "feature": "collapsible-hero",
+    "defaultMinimized": true,
+    "description": "Minimizes the workspace progress alert banner into a sleek, expandable bar so it never blocks your mobile view.",
+    "coachTip": "Tap Expand on the progress bar whenever you want to view stage completion and recommendations."
+  }
+}

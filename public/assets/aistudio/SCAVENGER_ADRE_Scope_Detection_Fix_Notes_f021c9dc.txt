@@ -1,0 +1,33 @@
+SCAVENGER ADRE — Scope Detection Correction
+Build: SCAVENGER v10.2.0 / ADRE SCOPE FIX 1
+
+WHAT CHANGED
+The old detector counted repeated function names across all extracted JavaScript
+and reported them as possible duplicate-declaration defects. It did not account
+for lexical scope. This caused a false positive for valid ensure() declarations
+inside separate IIFEs.
+
+The corrected detector:
+- marks repeated names as REQUIRES_SCOPE_REVIEW;
+- assigns informational severity;
+- explicitly states that a global name count cannot prove a declaration conflict;
+- tells the reviewer not to modify code on this evidence alone.
+
+WHAT DID NOT CHANGE
+No application data, investigation records, adapters, API settings, Upgrade
+Centre code, or ensure() implementations were modified.
+
+IMPORTANT LIMITATION
+This is a conservative false-positive correction, not a complete JavaScript
+AST/scope analyser. Full scope-aware classification still requires a vetted
+parser integrated into the offline-capable build and parser-backed regression
+tests. The accompanying JSON is a declarative review template; the actual
+detector correction is in the companion HTML build.
+
+INSTALL
+1. Export a backup from the existing SCAVENGER app first.
+2. Keep the existing installed app/data intact.
+3. Test the companion HTML build separately before replacing the current app.
+4. Import the JSON through Upgrade Centre if you want the reusable review
+   template available there.
+5. Do not apply unrelated repair plans as part of this change.

@@ -1,0 +1,179 @@
+{
+  "format": "scavenger-pack",
+  "packageVersion": 1,
+  "id": "corvus-teaching-assembly-guide",
+  "name": "CORVUS Teaching Upgrade — How to Put It All Together",
+  "version": "1.0.0",
+  "type": "teaching-module",
+  "data": {
+    "title": "How to Put CORVUS / SCAVENGER Together",
+    "subtitle": "Step-by-step hands-on curriculum for assembling your Android APK, installing JSON upgrades, and running full multi-engine investigations.",
+    "lessons": [
+      {
+        "title": "1. Build Your Android APK from index.html",
+        "tab": "apk",
+        "objective": "Package the standalone offline app cleanly in a phone HTML-to-APK builder.",
+        "steps": [
+          "Open Download APK and tap Download index.html (Standalone APK Package).",
+          "In your phone HTML-to-APK builder, select index.html as the entry/home file (it is the same engine as ASCENT_PANOPTIC_Platform.html, already cleaned for APK shells).",
+          "Build and install the APK once. Every engine (SCAV 10, ASCENT, PANOPTIC, FORAGER) lives inside that single index.html file.",
+          "Do NOT rebuild the APK just to add crests, themes, checklists, or new API connectors — import .json upgrades inside the app instead."
+        ],
+        "whyItMatters": "Keeping one stable APK shell and loading .json upgrades inside Upgrade Centre saves you from recompiling Android packages every time you tune the app.",
+        "pitfall": "Trying to open both index.html and ASCENT_PANOPTIC_Platform.html as separate apps or importing HTML instead of .json in Upgrade Centre."
+      },
+      {
+        "title": "2. Install JSON Upgrades Without Rebuilding",
+        "tab": "upgrades",
+        "objective": "Understand what each .json upgrade file changes and apply them in Upgrade Centre.",
+        "steps": [
+          "Download corvus-interface-crests-upgrade.json to switch branding to CORVUS and unlock disintegrating Feather + Monogram crests across all 14 interfaces.",
+          "Download scavenger-complete-upgrade-bundle.json to add the TradingView dark palette, Regenerative QR preset, OpenAlex connector, audit checklist, and bias lexicon.",
+          "Inside the APK (More -> Upgrade Centre) or Web App (JSON Upgrades & AI Handoff), pick the .json file and tap Validate & Install.",
+          "Only structural layout changes or new backend routes require handing a Diagnosis Markdown brief to an AI code builder."
+        ],
+        "whyItMatters": "Upgrade Centre verifies that JSON packs contain zero executable scripts, keeping offline APK builds safe while letting you expand capabilities live.",
+        "pitfall": "Expecting a plain JSON file to rewrite compiled React/Canvas physics; JSON upgrades customize data schemas, crests, connectors, wordlists, and lessons."
+      },
+      {
+        "title": "3. Assemble an Investigation (Question -> Sources -> Quotes)",
+        "tab": "sources",
+        "objective": "Put together a clean, multi-source case dossier without confirmation bias.",
+        "steps": [
+          "Create a dedicated Investigation workspace so unrelated cases never pollute TF-IDF narrative clusters.",
+          "Write a neutral Research Question asking WHAT happened and HOW (avoid loaded words like 'corruptly' or 'rigged').",
+          "Use FORAGER (Sources & Ingestion) to gather at least 2 independent sources from 2 distinct categories (e.g., Primary Record + Academic or Media).",
+          "Run Extract & Tone so every relationship claim has a verbatim 50+ character quote naming both entities."
+        ],
+        "whyItMatters": "If your starting question assumes guilt, your searches only surface commentary; pairing distinct source categories exposes what certain outlets omit.",
+        "pitfall": "Counting five articles quoting the same press release as five independent sources instead of one publication identity."
+      },
+      {
+        "title": "4. Connect SCAV 10, ASCENT & PANOPTIC Together",
+        "tab": "chronology",
+        "objective": "Trace claims from narrative framing to dated procedural mechanisms and disproof tests.",
+        "steps": [
+          "Use ASCENT (Narrative & Omission + Interests Globe) to compare how source clusters frame events and where documented facts are omitted.",
+          "Use PANOPTIC (Chronology & Squeeze Through) to line up dated milestones: actor -> documented request -> policy entry date -> final outcome.",
+          "In SCAV 10 (Associations & Evidence), separate Level 1 co-attendance from Level 6 direct coordination, and adjudicate every counter-evidence record.",
+          "Author at least one case-specific Kill Condition stating exactly what filing or observation would disprove your hypothesis."
+        ],
+        "whyItMatters": "Separating narrative framing (ASCENT), procedural timeline (PANOPTIC), and verified proof (SCAV 10) keeps your conclusion defensible.",
+        "pitfall": "Treating shared board membership, plausible benefit, or parallel timing as proof of coordination without documented communication."
+      },
+      {
+        "title": "5. Challenge, Export & Share Forever via Regenerative QR",
+        "tab": "qr_distribution",
+        "objective": "Verify the final report cleanly and distribute live updates with one permanent QR code.",
+        "steps": [
+          "Generate the Balanced Report, then run Red-Team / Adversarial Critique before exporting Markdown or print-ready PDF.",
+          "Export a JSON case backup regularly — backups intentionally strip your private Gemini/OpenRouter API keys.",
+          "Open Regenerative QR to generate a permanent PNG/SVG QR pointing to your live web app URL.",
+          "Share or print that single QR: mobile users can Add to Home Screen (PWA) and receive future updates without reprinting the QR."
+        ],
+        "whyItMatters": "Adversarial Critique catches untested inferences before publishing, while Regenerative QR prevents dead links after version updates.",
+        "pitfall": "Hardcoding a version-specific download link into a printed QR code or assuming an evidence grade of 6/7 means 86% probability of truth."
+      }
+    ],
+    "practicePrompts": [
+      {
+        "question": "Which downloaded file should you pick as the entry page inside a phone HTML-to-APK builder?",
+        "correct": "index.html (the standalone single-file package cleaned for APK shells)",
+        "distractors": [
+          "corvus-interface-crests-upgrade.json",
+          "scavenger-complete-upgrade-bundle.json",
+          "Both index.html and ASCENT_PANOPTIC_Platform.html together as two apps"
+        ],
+        "explanation": "index.html is the standalone self-contained app cleaned for Android HTML-to-APK builders. All .json files are imported inside Upgrade Centre after opening the app."
+      },
+      {
+        "question": "After your APK is installed, how do you add CORVUS crests, new checklists, or connectors without rebuilding?",
+        "correct": "Import the .json upgrade file inside More -> Upgrade Centre (or JSON Upgrades & AI Handoff)",
+        "distractors": [
+          "Unzip the APK and manually paste JSON into AndroidManifest.xml",
+          "Rename the .json file to .html and rebuild the APK",
+          "Edit localStorage manually with browser developer tools"
+        ],
+        "explanation": "Declarative .json packs validate safely inside Upgrade Centre and apply themes, CORVUS crests, connectors, wordlists, and teaching modules immediately."
+      },
+      {
+        "question": "Four news sites republish the same wire press release verbatim. How many independent sources is that for evidence grading?",
+        "correct": "One publication identity — syndicated copies do not multiply independent corroboration",
+        "distractors": [
+          "Four independent sources because they use four different domain names",
+          "Two sources if at least two headlines were rewritten",
+          "Full primary proof (Grade 7/7) automatically"
+        ],
+        "explanation": "CORVUS/SCAVENGER deduplicates publication identities using normalized quotes, DOIs, and text fingerprints so syndicate repetition cannot inflate evidence grades."
+      },
+      {
+        "question": "In PANOPTIC Squeeze Through analysis, two organizations share an advisor and one benefited after a rule changed. What is established?",
+        "correct": "Only a relationship and a plausible benefit — actual influence still requires dated request and adoption links",
+        "distractors": [
+          "Direct coordination and causation are automatically proven",
+          "Nothing can ever be investigated further",
+          "Evidence status moves straight to Approved without counter-evidence review"
+        ],
+        "explanation": "Every Squeeze Through link requires its own dated source: actor interest, documented submission/contact, decision entry date, final text, and adoption."
+      },
+      {
+        "question": "When can a proposed relationship be marked 'Approved'?",
+        "correct": "Only after supporting quote-verified evidence exists AND every counter-evidence record has been explicitly adjudicated",
+        "distractors": [
+          "Whenever AI confidence exceeds 0.80",
+          "Right after automated ingestion finishes",
+          "When at least 3 news articles mention both names in the same paragraph"
+        ],
+        "explanation": "Both endpoints must appear in a verbatim 50+ character quote, and all contradicting records must be reviewed and resolved first."
+      },
+      {
+        "question": "Why does Regenerative QR point to your permanent web-app URL instead of a versioned APK link?",
+        "correct": "Updates deploy automatically to anyone scanning the same QR code without reprinting or breaking links",
+        "distractors": [
+          "QR codes cannot store more than 10 characters",
+          "Android prevents QR codes from opening HTTPS websites",
+          "It bypasses browser security rules"
+        ],
+        "explanation": "A permanent web/PWA destination (or dynamic /r/scavenger redirect) ensures printed QR codes stay valid across every future CORVUS release."
+      }
+    ],
+    "learningConcepts": [
+      {
+        "term": "Declarative JSON Upgrade Pack",
+        "subject": "CORVUS Architecture",
+        "level": "Foundational",
+        "def": "A validated, script-free .json file (scavenger-pack or busybody-upgrade) that adds themes, crests, HTTPS connectors, checklists, NLP wordlists, or teaching lessons without rebuilding the APK."
+      },
+      {
+        "term": "Publication Identity vs. Syndication",
+        "subject": "Evidence Grading",
+        "level": "Intermediate",
+        "def": "Multiple websites hosting identical wire copy or quotes represent a single publication identity; distinct corroboration requires independent reporting or primary records."
+      },
+      {
+        "term": "Squeeze Through Mechanism Chain",
+        "subject": "PANOPTIC Methodology",
+        "level": "Intermediate",
+        "def": "A strictly dated five-link trace from actor interest -> documented request/lobbying contact -> decision entry date -> draft/policy text -> adoption outcome."
+      },
+      {
+        "term": "Falsification Kill Condition",
+        "subject": "Scientific Rigor",
+        "level": "Foundational",
+        "def": "A concrete, case-specific filing, timeline contradiction, or observation defined up front that would disprove the working hypothesis."
+      },
+      {
+        "term": "Omission Matrix",
+        "subject": "ASCENT Narrative Analysis",
+        "level": "Intermediate",
+        "def": "A cross-corpus grid checking which verified baseline facts are reported or quietly omitted by each source cluster."
+      },
+      {
+        "term": "Regenerative QR Distribution",
+        "subject": "Mobile Deployment",
+        "level": "Foundational",
+        "def": "Linking a permanent QR code to the live hosted web/PWA URL or dynamic redirect so users always receive the latest version without reprinting."
+      }
+    ]
+  }
+}
