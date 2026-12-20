@@ -2,7 +2,8 @@ import 'dotenv/config';
 import express from 'express';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { createServer as createViteServer } from 'vite';
+import { gzip as gzipCb } from 'node:zlib';
+import { promisify } from 'node:util';
 import {
   assertSafeExternalUrl,
   ensureVaultDir,
@@ -107,11 +108,14 @@ import {
 } from './server/ascentCrossDomain.ts';
 import {
   addAdreGlossaryEntry,
+  addAdreLearnedExpression,
+  analyzeAdreScriptLanguage,
   clearAdreAlerts,
   clearAdreTutor,
   createAdreConvo,
   forageAdreSources,
   loadAdreState,
+  removeAdreLearnedExpression,
   runAdreChat,
   runAdreTutor,
   setActiveAdreConvo,
@@ -119,20 +123,62 @@ import {
   translateAdreGlossaryAssist,
   updateAdrePrefs,
 } from './server/adreEngine.ts';
+import {
+  absorbState as buuAbsorbState,
+  consumeArtifactViaWorker as buuConsumeArtifact,
+  digestArtifact as buuDigestArtifact,
+  getBuuUpdaterStatus,
+  rollbackToCheckpoint as buuRollbackCheckpoint,
+  runTamperRejectionTest as buuRunTamperTest,
+  sweetenArtifact as buuSweetenArtifact,
+} from './server/buuUpdater.ts';
+import {
+  generateOrEditImageShared,
+  getImageServiceSnapshot,
+  listMediaAssets,
+  probeImageAdapter,
+  readMediaAssetFile,
+  registerImageAdapter,
+  saveUploadedReferenceAsset,
+  updateImageAdapter,
+  updateImagePolicy,
+  updateMediaAsset,
+} from './server/imageService.ts';
 import type { InvestigationCase, InvestigationStatus, SourceDoc } from './src/types/investigation.ts';
+
+const gzipAsync = promisify(gzipCb);
+
+async function sendJsonMaybeGzip(req: express.Request, res: express.Response, payload: unknown): Promise<void> {
+  const json = JSON.stringify(payload);
+  const accept = String(req.headers['accept-encoding'] || '');
+  if (json.length > 16_384 && /\bgzip\b/i.test(accept)) {
+    try {
+      const compressed = await gzipAsync(Buffer.from(json, 'utf8'));
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      res.setHeader('Content-Encoding', 'gzip');
+      res.setHeader('Vary', 'Accept-Encoding');
+      res.send(compressed);
+      return;
+    } catch {
+      // Fall back to uncompressed JSON below
+    }
+  }
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.send(json);
+}
 
 const PORT = Number(process.env.PORT || 3000);
 const ai = createGeminiClient();
 
 async function startServer() {
-  await ensureVaultDir();
-  await startSelfEvolutionScheduler().catch((err) => {
-    console.warn('Self-evolution scheduler init warning:', err?.message || err);
-  });
-  startAscentScheduler();
   const app = express();
   app.use(express.json({ limit: '4mb' }));
   app.use(express.static(path.resolve(process.cwd(), 'public')));
+
+  app.head('/api/health', (_req, res) => {
+    res.setHeader('X-SCAV-Mode', 'server');
+    res.status(200).end();
+  });
 
   app.get('/api/health', async (_req, res) => {
     try {
@@ -142,13 +188,201 @@ async function startServer() {
       ).length;
       res.json({
         ok: true,
+        mode: 'server',
         geminiConfigured: Boolean(ai),
         healthyFreeProviders: healthyFreeCount,
         aiRouterMode: router.policy.mode,
+        proxyAdapters: ['sec_edgar', 'courtlistener', 'opencorporates'],
       });
     } catch {
-      res.json({ ok: true, geminiConfigured: Boolean(ai) });
+      res.json({ ok: true, mode: 'server', geminiConfigured: Boolean(ai) });
     }
+  });
+
+  // Allowlisted same-origin proxy strictly for primary-record adapters.
+  // Never exposes server API keys to the client; refuses arbitrary ?url= relay (no SSRF / open proxy).
+  const PROXY_ADAPTER_HOSTS: Record<string, string[]> = {
+    sec_edgar: ['www.sec.gov', 'data.sec.gov', 'efts.sec.gov'],
+    courtlistener: ['www.courtlistener.com'],
+    opencorporates: ['api.opencorporates.com'],
+  };
+
+  app.get('/api/proxy/status', (_req, res) => {
+    res.json({
+      mode: 'server',
+      adapters: {
+        sec_edgar: {
+          available: true,
+          hosts: PROXY_ADAPTER_HOSTS.sec_edgar,
+          keyConfigured: Boolean(process.env.SEC_USER_AGENT),
+          keyEnvName: 'SEC_USER_AGENT (optional)',
+        },
+        courtlistener: {
+          available: true,
+          hosts: PROXY_ADAPTER_HOSTS.courtlistener,
+          keyConfigured: Boolean(process.env.COURTLISTENER_API_KEY),
+          keyEnvName: 'COURTLISTENER_API_KEY (optional)',
+        },
+        opencorporates: {
+          available: true,
+          hosts: PROXY_ADAPTER_HOSTS.opencorporates,
+          keyConfigured: Boolean(process.env.OPENCORPORATES_API_KEY),
+          keyEnvName: 'OPENCORPORATES_API_KEY (optional)',
+        },
+      },
+    });
+  });
+
+  app.get('/api/proxy/:adapter', async (req, res) => {
+    // Hard refusal of arbitrary URL relaying / open proxy attempts
+    if (req.query.url || req.query.target || req.query.href || req.query.endpoint) {
+      res.status(400).json({
+        error: 'Open proxy refused: arbitrary ?url= relay requests are strictly disallowed.',
+      });
+      return;
+    }
+
+    const adapter = String(req.params.adapter || '').trim().toLowerCase();
+    const allowedHosts = PROXY_ADAPTER_HOSTS[adapter];
+    if (!allowedHosts) {
+      res.status(404).json({
+        error: `Unknown adapter "${adapter}". Allowed adapters: sec_edgar, courtlistener, opencorporates.`,
+      });
+      return;
+    }
+
+    const query = String(req.query.q || '').trim();
+    if (!query || query.length > 200) {
+      res.status(400).json({ error: 'Query parameter "q" is required (1–200 characters).' });
+      return;
+    }
+
+    let upstreamUrl = '';
+    const headers: Record<string, string> = { Accept: 'application/json' };
+
+    if (adapter === 'sec_edgar') {
+      headers['User-Agent'] =
+        process.env.SEC_USER_AGENT || 'SCAVENGER-Research-Tool/1.0 (contact: local-research@example.com)';
+      upstreamUrl = `https://efts.sec.gov/LATEST/search-index?q=${encodeURIComponent(query)}&from=0&size=8`;
+    } else if (adapter === 'courtlistener') {
+      if (process.env.COURTLISTENER_API_KEY) {
+        headers['Authorization'] = `Token ${process.env.COURTLISTENER_API_KEY}`;
+      }
+      upstreamUrl = `https://www.courtlistener.com/api/rest/v4/search/?q=${encodeURIComponent(query)}&type=o&page_size=8`;
+    } else if (adapter === 'opencorporates') {
+      const apiToken = process.env.OPENCORPORATES_API_KEY;
+      const tokenParam = apiToken ? `&api_token=${encodeURIComponent(apiToken)}` : '';
+      upstreamUrl = `https://api.opencorporates.com/v0.4/companies/search?q=${encodeURIComponent(query)}&per_page=8${tokenParam}`;
+    }
+
+    try {
+      const parsed = new URL(upstreamUrl);
+      if (parsed.protocol !== 'https:' || !allowedHosts.includes(parsed.hostname.toLowerCase())) {
+        res.status(403).json({ error: 'Upstream host blocked by strict adapter allowlist.' });
+        return;
+      }
+      const upstreamRes = await fetch(parsed.toString(), {
+        headers,
+        signal: AbortSignal.timeout(10000),
+      });
+      const text = await upstreamRes.text();
+      if (!upstreamRes.ok) {
+        res.status(upstreamRes.status).json({
+          error: `${adapter} upstream returned HTTP ${upstreamRes.status}.`,
+          adapter,
+          status: upstreamRes.status,
+          detail: text.slice(0, 260),
+        });
+        return;
+      }
+      let data: any = null;
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = { rawSnippet: text.slice(0, 1200) };
+      }
+
+      // Normalize into SCAV-friendly records without leaking any upstream auth headers/tokens
+      let items: Array<{
+        id: string;
+        title: string;
+        url: string;
+        date: string;
+        provider: string;
+        excerpt: string;
+      }> = [];
+
+      if (adapter === 'sec_edgar') {
+        const hits = Array.isArray(data?.hits?.hits) ? data.hits.hits : [];
+        items = hits.slice(0, 8).map((h: any, idx: number) => {
+          const s = h?._source || {};
+          const displayName = Array.isArray(s.display_names) ? s.display_names[0] : s.entity_name || 'SEC Filing';
+          const form = s.form || s.file_type || 'Filing';
+          const fileDate = s.file_date || '';
+          const adsh = String(h?._id || '').split(':')[0] || `sec_${idx}`;
+          const cik = Array.isArray(s.ciks) ? s.ciks[0] : '';
+          const cleanAdsh = adsh.replace(/-/g, '');
+          const filingUrl =
+            cik && cleanAdsh
+              ? `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${cleanAdsh}`
+              : `https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(query)}`;
+          return {
+            id: `sec_${adsh}_${idx}`,
+            title: `${displayName} — Form ${form}`,
+            url: filingUrl,
+            date: String(fileDate),
+            provider: 'SEC EDGAR',
+            excerpt: `${displayName} filed ${form}${fileDate ? ` on ${fileDate}` : ''}. ${s.file_description || s.biz_locations?.join(', ') || ''}`.trim(),
+          };
+        });
+      } else if (adapter === 'courtlistener') {
+        const results = Array.isArray(data?.results) ? data.results : [];
+        items = results.slice(0, 8).map((r: any, idx: number) => {
+          const rel = String(r.absolute_url || '');
+          const fullUrl = rel.startsWith('http') ? rel : `https://www.courtlistener.com${rel}`;
+          const snippet = String(r.snippet || r.caseName || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+          return {
+            id: `cl_${r.id || r.cluster_id || idx}`,
+            title: String(r.caseName || r.case_name || 'CourtListener Record'),
+            url: fullUrl,
+            date: String(r.dateFiled || r.date_filed || ''),
+            provider: 'CourtListener',
+            excerpt: `${r.court ? `${r.court}. ` : ''}${snippet}`.trim(),
+          };
+        });
+      } else if (adapter === 'opencorporates') {
+        const companies = Array.isArray(data?.results?.companies) ? data.results.companies : [];
+        items = companies.slice(0, 8).map((entry: any, idx: number) => {
+          const c = entry?.company || {};
+          return {
+            id: `oc_${c.jurisdiction_code || 'xx'}_${c.company_number || idx}`,
+            title: `${c.name || 'Company'} (${c.jurisdiction_code || 'unknown'})`,
+            url: String(c.opencorporates_url || ''),
+            date: String(c.incorporation_date || ''),
+            provider: 'OpenCorporates',
+            excerpt: `Company #${c.company_number || 'n/a'} in ${c.jurisdiction_code || 'unknown'}; status: ${c.current_status || 'unspecified'}. ${c.registered_address_in_full || ''}`.trim(),
+          };
+        });
+      }
+
+      res.json({
+        ok: true,
+        adapter,
+        host: parsed.hostname,
+        query,
+        count: items.length,
+        items,
+      });
+    } catch (err: any) {
+      res.status(502).json({
+        error: `Proxy request to ${adapter} failed: ${err?.message || 'network or timeout error'}.`,
+        adapter,
+      });
+    }
+  });
+
+  app.use('/api/proxy', (_req, res) => {
+    res.status(400).json({ error: 'Invalid proxy endpoint. Use /api/proxy/:adapter with ?q=query.' });
   });
 
   // Shared Multi-Provider AI Router & Failover Management endpoints (no raw API keys accepted or exposed)
@@ -283,6 +517,73 @@ async function startServer() {
       res.json({ ok: true, pack: verified });
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'Executable upgrade verification failed.' });
+    }
+  });
+
+  // Buu-style Transactional Absorption Updater (separate child process for atomic swap)
+  app.get('/api/updater/status', (_req, res) => {
+    try {
+      res.json({ ok: true, status: getBuuUpdaterStatus() });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to read Buu updater status.' });
+    }
+  });
+
+  app.post('/api/updater/absorb', (req, res) => {
+    try {
+      const status = buuAbsorbState(req.body?.note ? String(req.body.note) : undefined);
+      res.json({ ok: true, status });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Absorb phase failed.' });
+    }
+  });
+
+  app.post('/api/updater/digest', (req, res) => {
+    try {
+      const status = buuDigestArtifact({
+        capabilityId: req.body?.capabilityId ? String(req.body.capabilityId) : undefined,
+        capabilityName: req.body?.capabilityName ? String(req.body.capabilityName) : undefined,
+        capabilityDescription: req.body?.capabilityDescription ? String(req.body.capabilityDescription) : undefined,
+      });
+      res.json({ ok: true, status });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Digest phase failed.' });
+    }
+  });
+
+  app.post('/api/updater/sweet', (_req, res) => {
+    try {
+      const status = buuSweetenArtifact();
+      res.json({ ok: true, status });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Sweet compilation/signing failed.' });
+    }
+  });
+
+  app.post('/api/updater/consume', async (_req, res) => {
+    try {
+      const out = await buuConsumeArtifact();
+      res.json({ ok: Boolean(out.workerResult?.ok), ...out });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Child-process consume failed.' });
+    }
+  });
+
+  app.post('/api/updater/rollback', (req, res) => {
+    try {
+      const status = buuRollbackCheckpoint(req.body?.checkpointId ? String(req.body.checkpointId) : undefined);
+      res.json({ ok: true, status });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Rollback failed.' });
+    }
+  });
+
+  app.post('/api/updater/tamper-test', async (_req, res) => {
+    try {
+      const out = await buuRunTamperTest();
+      res.json({ ok: true, ...out });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Tamper test failed to run.' });
     }
   });
 
@@ -898,10 +1199,10 @@ async function startServer() {
   });
 
   // ===== ASCENT — Unified Intelligence Ecosystem Endpoints =====
-  app.get('/api/ascent/state', async (_req, res) => {
+  app.get('/api/ascent/state', async (req, res) => {
     try {
       const state = await loadAscentState();
-      res.json({ state });
+      await sendJsonMaybeGzip(req, res, { state });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Failed to load ASCENT ecosystem state.' });
     }
@@ -946,7 +1247,7 @@ async function startServer() {
       const pairedFeed = instMeta?.correlatedPair ? state.marketFeeds[instMeta.correlatedPair] : undefined;
       const structure = analyzeMarketStructure(instrument, timeframe, feed.bars, pairedFeed?.bars, instMeta?.correlatedPair);
       await saveAscentState(state);
-      res.json({ feed, structure, state });
+      await sendJsonMaybeGzip(req, res, { feed, structure, state });
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'Market analysis request failed.' });
     }
@@ -1423,7 +1724,11 @@ async function startServer() {
       }
       const activeCase = req.body?.activeCase || null;
       const state = await loadAscentState();
-      const result = await processAssistantNaturalCommand(state, prompt, activeCase);
+      const result = await processAssistantNaturalCommand(state, prompt, activeCase, {
+        referenceAssetId: req.body?.referenceAssetId ? String(req.body.referenceAssetId) : undefined,
+        referenceAuthorized: Boolean(req.body?.referenceAuthorized),
+        preferredAdapterId: req.body?.preferredAdapterId ? String(req.body.preferredAdapterId) : undefined,
+      });
       res.json(result);
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Failed to process assistant command.' });
@@ -1763,6 +2068,28 @@ async function startServer() {
     }
   });
 
+  app.post('/api/adre/learn-script', async (req, res) => {
+    try {
+      const out = await analyzeAdreScriptLanguage(req.body || {});
+      res.json(out);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Script language learning failed.' });
+    }
+  });
+
+  app.post('/api/adre/learned-expressions', async (req, res) => {
+    try {
+      const action = String(req.body?.action || 'add');
+      const state =
+        action === 'remove'
+          ? await removeAdreLearnedExpression(String(req.body?.id || ''))
+          : await addAdreLearnedExpression(req.body || {});
+      res.json({ state });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Learned expression update failed.' });
+    }
+  });
+
   app.post('/api/adre/alerts/clear', async (_req, res) => {
     try {
       const state = await clearAdreAlerts();
@@ -1772,7 +2099,136 @@ async function startServer() {
     }
   });
 
+  // ===== Shared Conversational Image Generation & Media Asset Library =====
+  app.get('/api/media/status', async (_req, res) => {
+    try {
+      const snapshot = await getImageServiceSnapshot();
+      res.json(snapshot);
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to load image router status.' });
+    }
+  });
+
+  app.post('/api/media/policy', async (req, res) => {
+    try {
+      const snapshot = await updateImagePolicy(req.body || {});
+      res.json(snapshot);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Failed to update image policy.' });
+    }
+  });
+
+  app.post('/api/media/adapter', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const snapshot =
+        b.action === 'register'
+          ? await registerImageAdapter(b)
+          : await updateImageAdapter(b);
+      res.json(snapshot);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Failed to update image adapter.' });
+    }
+  });
+
+  app.post('/api/media/probe', async (req, res) => {
+    try {
+      const adapterId = String(req.body?.adapterId || '');
+      if (!adapterId) {
+        res.status(400).json({ error: 'adapterId is required.' });
+        return;
+      }
+      const out = await probeImageAdapter(adapterId);
+      res.json(out);
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Image adapter probe failed.' });
+    }
+  });
+
+  app.get('/api/media/assets', async (req, res) => {
+    try {
+      const caseId = req.query?.caseId ? String(req.query.caseId) : undefined;
+      const assets = await listMediaAssets({ caseId });
+      res.json({ assets });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to list shared media assets.' });
+    }
+  });
+
+  app.get('/api/media/assets/:id/content', async (req, res) => {
+    try {
+      const file = await readMediaAssetFile(String(req.params.id || ''));
+      if (!file) {
+        res.status(404).json({ error: 'Media asset file not found.' });
+        return;
+      }
+      res.setHeader('Content-Type', file.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'no-store');
+      if (file.mimeType.includes('svg')) {
+        res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'");
+      }
+      res.send(file.buffer);
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to read media asset bytes.' });
+    }
+  });
+
+  app.post('/api/media/reference', express.json({ limit: '14mb' }), async (req, res) => {
+    try {
+      const b = req.body || {};
+      const asset = await saveUploadedReferenceAsset({
+        name: String(b.name || 'Reference Image'),
+        dataUrl: String(b.dataUrl || ''),
+        caseId: b.caseId ? String(b.caseId) : undefined,
+        caseTitle: b.caseTitle ? String(b.caseTitle) : undefined,
+        sourceContext: b.sourceContext || 'photo_studio',
+        authorized: Boolean(b.authorized),
+      });
+      res.json({ asset });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Failed to store reference image.' });
+    }
+  });
+
+  app.post('/api/media/generate', async (req, res) => {
+    try {
+      const b = req.body || {};
+      const out = await generateOrEditImageShared({
+        prompt: String(b.prompt || ''),
+        kind: b.kind,
+        aspectRatio: b.aspectRatio,
+        sourceContext: b.sourceContext || 'ai_generator',
+        caseId: b.caseId ? String(b.caseId) : undefined,
+        caseTitle: b.caseTitle ? String(b.caseTitle) : undefined,
+        convoId: b.convoId ? String(b.convoId) : undefined,
+        parentAssetId: b.parentAssetId ? String(b.parentAssetId) : undefined,
+        referenceAssetId: b.referenceAssetId ? String(b.referenceAssetId) : undefined,
+        referenceAuthorized: Boolean(b.referenceAuthorized),
+        preferredAdapterId: b.preferredAdapterId ? String(b.preferredAdapterId) : undefined,
+        title: b.title ? String(b.title) : undefined,
+      });
+      if (!out.ok) {
+        res.status(422).json(out);
+        return;
+      }
+      res.json(out);
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Shared image generation failed.' });
+    }
+  });
+
+  app.patch('/api/media/assets/:id', async (req, res) => {
+    try {
+      const asset = await updateMediaAsset(String(req.params.id || ''), req.body || {});
+      res.json({ asset });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Failed to update media asset.' });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
+    const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
@@ -1830,6 +2286,18 @@ export class ErrorOverlay {}
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`SCAV Ledger server running at http://localhost:${PORT}`);
+    void ensureVaultDir()
+      .then(() =>
+        startSelfEvolutionScheduler().catch((err) => {
+          console.warn('Self-evolution scheduler init warning:', err?.message || err);
+        })
+      )
+      .then(() => {
+        startAscentScheduler();
+      })
+      .catch((err) => {
+        console.warn('Background init warning:', err?.message || err);
+      });
   });
 }
 

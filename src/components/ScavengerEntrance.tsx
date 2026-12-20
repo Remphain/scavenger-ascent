@@ -232,8 +232,9 @@ export const ScavengerEntrance: React.FC<ScavengerEntranceProps> = ({
     });
 
     const startTime = performance.now();
-    const DISPERSE_AT = 980;
-    const END_AT = 2350;
+    // Star animation lasts over 7 seconds total: 2.8s constellation assemble + 4.4s majestic star dispersion
+    const DISPERSE_AT = 2800;
+    const END_AT = 7200;
     let rafId = 0;
 
     const tick = (now: number) => {
@@ -244,30 +245,53 @@ export const ScavengerEntrance: React.FC<ScavengerEntranceProps> = ({
       if (elapsed >= DISPERSE_AT && !dismissedRef.current) {
         setPhase('disperse');
         const dispProgress = Math.min(1, (elapsed - DISPERSE_AT) / (END_AT - DISPERSE_AT));
-        setVeilOpacity(Math.max(0, 1 - dispProgress * 1.18));
+        setVeilOpacity(Math.max(0, 1 - Math.pow(dispProgress, 1.5) * 1.05));
       }
 
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
+        p.phase += 0.045;
+        const twinkle = 0.8 + Math.sin(p.phase) * 0.22;
+
         if (!isDispersing) {
-          const ease = 0.12;
+          const ease = 0.085;
           p.x += (p.homeX - p.x) * ease;
           p.y += (p.homeY - p.y) * ease;
-          p.alpha = Math.min(1, 0.25 + (elapsed / 420) * 0.75);
+          p.alpha = Math.min(1, 0.2 + (elapsed / 600) * 0.8);
         } else {
-          p.x += p.vx;
-          p.y += p.vy;
-          p.vx *= 1.018;
-          p.vy *= 1.018;
-          p.alpha = Math.max(0, p.alpha - 0.017);
+          // Graceful cosmic drift allowing stars to be visibly tracked across the entire screen
+          p.x += p.vx * 0.65;
+          p.y += p.vy * 0.65;
+          p.vx *= 0.995;
+          p.vy *= 0.995;
+          const dispFraction = Math.min(1, Math.max(0, (elapsed - DISPERSE_AT) / (END_AT - DISPERSE_AT)));
+          // Smooth power curve so stars stay visible and brilliant well past the 5-second mark
+          p.alpha = Math.max(0, (1 - Math.pow(dispFraction, 1.25)) * 0.92);
         }
 
-        if (p.alpha <= 0.01) continue;
-        ctx.globalAlpha = p.alpha;
+        const currentAlpha = p.alpha * twinkle;
+        if (currentAlpha <= 0.01) continue;
+
+        ctx.globalAlpha = currentAlpha;
         ctx.fillStyle = p.color;
+
+        // Draw star core
         ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+        ctx.arc(p.x, p.y, p.size * (isDispersing ? 1.1 : 1.0), 0, Math.PI * 2);
         ctx.fill();
+
+        // For larger accented star motes, render a 4-point radiant star glint
+        if (p.size >= 1.25 && currentAlpha > 0.2) {
+          const glintLen = p.size * (isDispersing ? 2.6 : 2.0) * twinkle;
+          ctx.strokeStyle = p.color;
+          ctx.lineWidth = 0.6;
+          ctx.beginPath();
+          ctx.moveTo(p.x - glintLen, p.y);
+          ctx.lineTo(p.x + glintLen, p.y);
+          ctx.moveTo(p.x, p.y - glintLen);
+          ctx.lineTo(p.x, p.y + glintLen);
+          ctx.stroke();
+        }
       }
       ctx.globalAlpha = 1;
 
@@ -278,7 +302,7 @@ export const ScavengerEntrance: React.FC<ScavengerEntranceProps> = ({
         return;
       }
 
-      if (!(dismissedRef.current && particles.every((p) => p.alpha <= 0.02))) {
+      if (!(dismissedRef.current && particles.every((p) => p.alpha <= 0.015))) {
         rafId = requestAnimationFrame(tick);
       }
     };

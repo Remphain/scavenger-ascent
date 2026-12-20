@@ -1,5 +1,6 @@
 import React from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, EyeOff } from 'lucide-react';
+import { ErrorBoundary } from './ErrorBoundary.tsx';
 
 interface ModularPanelProps {
   id: string;
@@ -92,7 +93,13 @@ export const ModularPanel: React.FC<ModularPanelProps> = ({
         </div>
       </div>
 
-      {!collapsed && <div className="p-5">{children}</div>}
+      {!collapsed && (
+        <div className="p-5">
+          <ErrorBoundary fallbackTitle={`Error in "${title}" panel`}>
+            {children}
+          </ErrorBoundary>
+        </div>
+      )}
     </section>
   );
 };

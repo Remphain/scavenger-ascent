@@ -16,6 +16,7 @@ import {
   type UserAdaptiveProfile,
 } from './api.ts';
 import { computePubKey, uid } from './scav.ts';
+import { runAutonomousCurriculumSync } from './autonomousCurriculumEngine.ts';
 import { validateDeclarativePack, type DeclarativePack } from './declarativePacks.ts';
 
 export const SELF_EVOLUTION_STORAGE_KEY = 'scav_self_evolution_v1';
@@ -104,6 +105,9 @@ export function loadLocalEvolutionState(): ServerEvolutionState {
 export function saveLocalEvolutionState(state: ServerEvolutionState): void {
   try {
     localStorage.setItem(SELF_EVOLUTION_STORAGE_KEY, JSON.stringify(state));
+    if (Array.isArray(state.universityLibrary) && state.universityLibrary.length > 0) {
+      runAutonomousCurriculumSync({ papers: state.universityLibrary });
+    }
     window.dispatchEvent(new CustomEvent('scav-evolution-updated', { detail: state }));
   } catch {
     // Ignore storage quota restrictions

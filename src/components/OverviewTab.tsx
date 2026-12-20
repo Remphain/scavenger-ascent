@@ -37,6 +37,7 @@ import { AiRouterPanel } from './AiRouterPanel.tsx';
 import { CaseProgressWidget } from './CaseProgressWidget.tsx';
 import { ModularPanel } from './ModularPanel.tsx';
 import { NarrativeInterviewWizard } from './NarrativeInterviewWizard.tsx';
+import { ErrorBoundary } from './ErrorBoundary.tsx';
 
 interface OverviewTabProps {
   activeCase: InvestigationCase;
@@ -454,10 +455,12 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
     if (id === 'ai_routing') {
       return (
-        <AiRouterPanel
-          externalSnapshot={aiRouterSnapshot}
-          onSnapshotChange={onAiRouterSnapshotChange}
-        />
+        <ErrorBoundary fallbackTitle="AI Model Router error">
+          <AiRouterPanel
+            externalSnapshot={aiRouterSnapshot}
+            onSnapshotChange={onAiRouterSnapshotChange}
+          />
+        </ErrorBoundary>
       );
     }
 
@@ -1010,6 +1013,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             { tab: 'wit' as TabKey, label: 'WIT Check' },
             { tab: 'picture_finder' as TabKey, label: 'Pictures' },
             { tab: 'audio' as TabKey, label: 'Audio' },
+            { tab: 'upgrades' as TabKey, label: 'University & College' },
             { tab: 'apk' as TabKey, label: 'APK Builder' },
           ].map((q) => (
             <button

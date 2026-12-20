@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import type {
   AscentEcosystemState,
   EnvironmentalEvent,
@@ -329,15 +330,19 @@ export async function refreshEnvironmentalHazards(
         const items = xml.match(/<item[\s\S]*?<\/item>/gi) || [];
         for (const item of items.slice(0, 8)) {
           const title = ((item.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '').replace(/<!\[CDATA\[|\]\]>/g, '').trim();
-          const link = ((item.match(/<link[^>]*>([\s\S]*?)<\/link>/i) || [])[1] || '').trim();
+          const rawLink = ((item.match(/<link[^>]*>([\s\S]*?)<\/link>/i) || [])[1] || '').replace(/<!\[CDATA\[|\]\]>/g, '').trim();
+          const link = rawLink.replace(/&amp;/g, '&');
+          const guid = ((item.match(/<guid[^>]*>([\s\S]*?)<\/guid>/i) || [])[1] || '').replace(/<!\[CDATA\[|\]\]>/g, '').trim();
           const pubDate = ((item.match(/<pubDate[^>]*>([\s\S]*?)<\/pubDate>/i) || [])[1] || '').trim();
           const latMatch = item.match(/<geo:lat>([^<]+)<\/geo:lat>/i);
           const lonMatch = item.match(/<geo:long>([^<]+)<\/geo:long>/i);
           if (!title) continue;
           const isRed = /red/i.test(title);
           const isOrange = /orange/i.test(title);
+          const rawIdentity = `${guid || link}|${title}|${pubDate}|${latMatch?.[1] || ''}|${lonMatch?.[1] || ''}`;
+          const gdacsHash = crypto.createHash('sha256').update(rawIdentity).digest('hex').slice(0, 16);
           events.push({
-            id: `gdacs_${Buffer.from(title).toString('base64').slice(0, 12)}`,
+            id: `gdacs_${gdacsHash}`,
             kind: /cyclone|tropical/i.test(title) ? 'storm' : /flood/i.test(title) ? 'flood' : /volcan/i.test(title) ? 'volcano' : /earthquake/i.test(title) ? 'earthquake' : 'other',
             title,
             location: latMatch && lonMatch ? `${Number(latMatch[1]).toFixed(2)}, ${Number(lonMatch[1]).toFixed(2)}` : 'Global GDACS Alert',
@@ -364,7 +369,18 @@ export async function refreshEnvironmentalHazards(
   ]);
 
   if (events.length > 0) {
-    state.environmentalEvents = events.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt)).slice(0, 60);
+    const seenIds = new Set<string>();
+    const uniqueEvents: EnvironmentalEvent[] = [];
+    for (const ev of events.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))) {
+      let evId = ev.id;
+      if (seenIds.has(evId)) {
+        const suffix = crypto.createHash('sha256').update(`${ev.url}|${ev.title}|${ev.occurredAt}|${uniqueEvents.length}`).digest('hex').slice(0, 8);
+        evId = `${evId}_${suffix}`;
+      }
+      seenIds.add(evId);
+      uniqueEvents.push(evId === ev.id ? ev : { ...ev, id: evId });
+    }
+    state.environmentalEvents = uniqueEvents.slice(0, 60);
   }
   state.environmentalProvidersStatus = providerStatus;
   appendAscentAudit(

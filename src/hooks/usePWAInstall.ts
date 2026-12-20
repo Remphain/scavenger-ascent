@@ -137,18 +137,86 @@ export function usePWAInstall() {
 }
 
 export function useOnlineStatus() {
-  const [isOnline, setIsOnline] = useState(
-    typeof navigator !== 'undefined' ? navigator.onLine : true
-  );
+  const [isOnline, setIsOnline] = useState<boolean>(() => {
+    if (typeof navigator !== 'undefined') {
+      return navigator.onLine !== false;
+    }
+    return true;
+  });
 
   useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
+    let mounted = true;
+
+    const checkReachability = async () => {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        if (mounted) setIsOnline(false);
+        return;
+      }
+
+      // Check server health endpoint with timestamp to bypass all caches
+      try {
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = setTimeout(() => controller?.abort(), 3000);
+        const res = await fetch(`/api/health?_t=${Date.now()}`, {
+          method: 'HEAD',
+          cache: 'no-store',
+          signal: controller?.signal,
+        }).catch(() => null);
+        clearTimeout(timer);
+        if (res && res.ok) {
+          if (mounted) setIsOnline(true);
+          return;
+        }
+      } catch {
+        // ignore
+      }
+
+      // In standalone/static single-file mode without Express backend, probe public DNS over HTTPS
+      try {
+        const controller2 = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer2 = setTimeout(() => controller2?.abort(), 3000);
+        const res2 = await fetch('https://cloudflare-dns.com/dns-query?name=cloudflare.com&type=A', {
+          method: 'GET',
+          headers: { accept: 'application/dns-json' },
+          cache: 'no-store',
+          signal: controller2?.signal,
+        }).catch(() => null);
+        clearTimeout(timer2);
+        if (res2 && res2.ok) {
+          if (mounted) setIsOnline(true);
+          return;
+        }
+      } catch {
+        // ignore
+      }
+
+      // If network requests failed and navigator says offline or requests failed completely
+      if (mounted) {
+        setIsOnline(false);
+      }
+    };
+
+    void checkReachability();
+
+    const onOnline = () => {
+      void checkReachability();
+    };
+    const onOffline = () => {
+      if (mounted) setIsOnline(false);
+    };
+
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+
+    const interval = setInterval(() => {
+      void checkReachability();
+    }, 20000);
+
     return () => {
+      mounted = false;
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
+      clearInterval(interval);
     };
   }, []);
 

@@ -17,9 +17,76 @@ import {
   loadAscentState,
   saveAscentState,
 } from './ascentCore.ts';
+import { fetchMarketFeed } from './ascentTrading.ts';
 
 let schedulerTimer: NodeJS.Timeout | null = null;
 let isExecutingTick = false;
+let lastBackgroundMarketPollMs = 0;
+let lastSyntheticPollMs = 0;
+
+/**
+ * Returns true when global futures/FX sessions are typically open
+ * (Sunday 22:00 UTC through Friday 22:00 UTC).
+ */
+export function isGlobalMarketLikelyOpenUtc(now = new Date()): boolean {
+  const day = now.getUTCDay(); // 0 = Sun, 6 = Sat
+  const hour = now.getUTCHours();
+  if (day === 6) return false; // Saturday closed
+  if (day === 0 && hour < 22) return false; // Sunday before futures open
+  if (day === 5 && hour >= 22) return false; // Friday after futures close
+  return true;
+}
+
+async function refreshMarketsInBackgroundIfDue(
+  state: AscentEcosystemState,
+  now: Date
+): Promise<boolean> {
+  if (!state.permissions.allowMarketFeedPolling) return false;
+  const nowMs = now.getTime();
+  const tf = state.activeTimeframe || '1h';
+  let updated = false;
+
+  // 1) 24/7 Synthetic Indices: always poll every 5 min (including weekends!)
+  if (lastSyntheticPollMs === 0 || nowMs - lastSyntheticPollMs >= 5 * 60_000) {
+    lastSyntheticPollMs = nowMs;
+    const synthSymbols = state.instruments
+      .filter((i) => i.is24x7 || i.assetClass === 'synthetic')
+      .map((i) => i.symbol);
+    for (const sym of synthSymbols) {
+      try {
+        const feed = await fetchMarketFeed(state, sym, tf);
+        if (feed.status === 'live' && feed.bars.length > 0) updated = true;
+      } catch {
+        // Keep scheduler resilient
+      }
+    }
+  }
+
+  // 2) Traditional markets: every 5 min when open, hourly check when closed
+  const marketOpen = isGlobalMarketLikelyOpenUtc(now);
+  const minIntervalMs = marketOpen ? 5 * 60_000 : 60 * 60_000;
+  if (lastBackgroundMarketPollMs === 0 || nowMs - lastBackgroundMarketPollMs >= minIntervalMs) {
+    lastBackgroundMarketPollMs = nowMs;
+    const tradSymbols = Array.from(
+      new Set([
+        ...state.instruments
+          .filter((i) => !i.is24x7 && i.assetClass !== 'synthetic')
+          .slice(0, 4)
+          .map((i) => i.symbol),
+      ])
+    );
+    for (const sym of tradSymbols) {
+      try {
+        const feed = await fetchMarketFeed(state, sym, tf);
+        if (feed.status === 'live' && feed.bars.length > 0) updated = true;
+      } catch {
+        // Keep scheduler resilient
+      }
+    }
+  }
+
+  return updated;
+}
 
 export function isTaskDue(task: AscentIntelligenceTask, now = new Date()): boolean {
   if (task.status !== 'active') return false;
@@ -185,15 +252,30 @@ export async function runAscentSchedulerTick(): Promise<void> {
   isExecutingTick = true;
   try {
     const state = await loadAscentState();
-    if (!state.permissions.allowBackgroundTasks || !state.schedulerActive) {
-      return;
+    const now = new Date();
+
+    if (state.permissions.allowBackgroundTasks && state.schedulerActive) {
+      for (const task of state.tasks) {
+        if (isTaskDue(task, now)) {
+          await executeSingleTask(task, state);
+        }
+      }
     }
 
-    const now = new Date();
-    for (const task of state.tasks) {
-      if (isTaskDue(task, now)) {
-        await executeSingleTask(task, state);
+    // Auto-fetch live market OHLCV on schedule (24/7 synthetics every 5 min, traditional markets every 5 min when open / hourly when closed)
+    const beforeKeys = Object.fromEntries(
+      Object.entries(state.marketFeeds || {}).map(([k, v]) => [k, v?.retrievedAt || ''])
+    );
+    const polled = await refreshMarketsInBackgroundIfDue(state, now);
+    if (polled) {
+      const freshState = await loadAscentState();
+      freshState.marketFeeds = freshState.marketFeeds || {};
+      for (const [key, feed] of Object.entries(state.marketFeeds || {})) {
+        if (feed && feed.retrievedAt && feed.retrievedAt !== beforeKeys[key]) {
+          freshState.marketFeeds[key] = feed;
+        }
       }
+      await saveAscentState(freshState);
     }
   } catch (err) {
     console.warn('ASCENT Scheduler tick error:', err);

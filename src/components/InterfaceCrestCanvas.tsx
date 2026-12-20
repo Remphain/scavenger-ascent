@@ -166,8 +166,8 @@ export const InterfaceCrestCanvas: React.FC<InterfaceCrestCanvasProps> = ({
       };
     });
 
-    const DISINTEGRATE_AT = 760;
-    const END_AT = 1520;
+    const DISINTEGRATE_AT = 1800;
+    const END_AT = 4600;
     const start = performance.now();
     let raf = 0;
 
@@ -178,15 +178,15 @@ export const InterfaceCrestCanvas: React.FC<InterfaceCrestCanvasProps> = ({
 
       for (const p of particles) {
         if (!dispersing) {
-          p.x += (p.tx - p.x) * 0.18;
-          p.y += (p.ty - p.y) * 0.18;
-          p.alpha = Math.min(1, 0.3 + (elapsed / 320) * 0.7);
+          p.x += (p.tx - p.x) * 0.12;
+          p.y += (p.ty - p.y) * 0.12;
+          p.alpha = Math.min(1, 0.3 + (elapsed / 450) * 0.7);
         } else {
-          p.x += p.vx;
-          p.y += p.vy;
-          p.vx *= 1.025;
-          p.vy *= 1.025;
-          p.alpha = Math.max(0, p.alpha - 0.025);
+          p.x += p.vx * 0.6;
+          p.y += p.vy * 0.6;
+          p.vx *= 0.992;
+          p.vy *= 0.992;
+          p.alpha = Math.max(0, p.alpha - 0.009);
         }
 
         if (p.alpha <= 0.02) continue;
@@ -225,8 +225,13 @@ export const InterfaceCrestCanvas: React.FC<InterfaceCrestCanvasProps> = ({
   return (
     <button
       type="button"
-      onClick={() => setPulseKey((k) => k + 1)}
-      title={`${motif} — Click to replay coalesce & disintegrate crest`}
+      onClick={(e) => {
+        setPulseKey((k) => k + 1);
+        if (e.shiftKey || e.altKey) {
+          window.dispatchEvent(new CustomEvent('scav-replay-entrance'));
+        }
+      }}
+      title={`${motif} — Click to replay star crest dispersion (Shift+Click to replay full screen star entrance)`}
       aria-label={`${motif} (${ch}) disintegrating feather crest`}
       className="relative shrink-0 rounded-lg bg-[#0F172A] dark:bg-[#131722] border border-[#1E293B] dark:border-[#2A2E39] p-0.5 hover:border-[#2962FF] transition-colors cursor-pointer flex items-center justify-center overflow-hidden"
       style={{ width: size + 6, height: size + 6 }}

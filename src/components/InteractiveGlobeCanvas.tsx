@@ -2,13 +2,64 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { ChevronDown, ChevronUp, RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronUp, RotateCcw, SunMedium } from 'lucide-react';
 import type {
   InterestSector,
   RegionalConnection,
   RegionalInterest,
 } from '../types/investigation.ts';
 import { createGlobeTextures, latLngToVector3 } from '../lib/globeTextures.ts';
+
+function vector3ToLatLng(v: THREE.Vector3): { lat: number; lng: number } {
+  const n = v.clone().normalize();
+  const lat = 90 - Math.acos(THREE.MathUtils.clamp(n.y, -1, 1)) * (180 / Math.PI);
+  let phi = Math.atan2(n.z, -n.x);
+  if (phi < 0) phi += Math.PI * 2;
+  let lng = phi * (180 / Math.PI) - 180;
+  if (lng > 180) lng -= 360;
+  if (lng < -180) lng += 360;
+  return { lat, lng };
+}
+
+function describeGeoPoint(lat: number, lng: number): string {
+  if (lat > 66) return 'Arctic Region';
+  if (lat < -60) return 'Antarctic / Southern Ocean';
+  if (lat >= 15 && lat <= 72 && lng >= -168 && lng <= -52) return 'North America';
+  if (lat >= -56 && lat < 15 && lng >= -82 && lng <= -34) return 'South America';
+  if (lat >= 36 && lat <= 71 && lng >= -11 && lng <= 40) return 'Europe';
+  if (lat >= -35 && lat < 36 && lng >= -18 && lng <= 52) return 'Africa';
+  if (lat >= 12 && lat <= 42 && lng >= 34 && lng <= 60) return 'Middle East';
+  if (lat >= 8 && lat <= 75 && lng > 40 && lng <= 150) return 'Asia';
+  if (lat >= -47 && lat <= -10 && lng >= 110 && lng <= 180) return 'Australia / Oceania';
+  if (lng >= -70 && lng <= -5 && lat >= -50 && lat <= 62) return 'Atlantic Ocean';
+  if (lng >= 35 && lng <= 110 && lat < 15 && lat >= -50) return 'Indian Ocean';
+  return 'Pacific Ocean';
+}
+
+function formatCoord(val: number, pos: string, neg: string): string {
+  return `${Math.abs(val).toFixed(1)}°${val >= 0 ? pos : neg}`;
+}
+
+function computeSolarSubpoint(date: Date): { lat: number; lng: number } {
+  const start = Date.UTC(date.getUTCFullYear(), 0, 0);
+  const dayOfYear = Math.floor((date.getTime() - start) / 86400000);
+  const decl = 23.44 * Math.sin(((2 * Math.PI) / 365) * (dayOfYear - 81));
+  const utcHours = date.getUTCHours() + date.getUTCMinutes() / 60 + date.getUTCSeconds() / 3600;
+  let lng = (12 - utcHours) * 15;
+  while (lng > 180) lng -= 360;
+  while (lng < -180) lng += 360;
+  return { lat: decl, lng };
+}
+
+function formatLocalSolarTime(utcDate: Date, lng: number): { time: string; offsetLabel: string } {
+  const offsetHours = Math.round(lng / 15);
+  const localMs = utcDate.getTime() + (lng / 15) * 3600000;
+  const local = new Date(localMs);
+  const hh = String(local.getUTCHours()).padStart(2, '0');
+  const mm = String(local.getUTCMinutes()).padStart(2, '0');
+  const sign = offsetHours >= 0 ? '+' : '';
+  return { time: `${hh}:${mm}`, offsetLabel: `UTC${sign}${offsetHours}` };
+}
 
 export const SECTOR_META: Record<
   InterestSector,
@@ -81,7 +132,14 @@ export const InteractiveGlobeCanvas: React.FC<InteractiveGlobeCanvasProps> = ({
   const mountRef = useRef<HTMLDivElement | null>(null);
   const [hoveredRegion, setHoveredRegion] = useState<RegionalInterest | null>(null);
   const [autoSpin, setAutoSpin] = useState(false);
+  const [solarLighting, setSolarLighting] = useState(true);
   const [dockCollapsed, setDockCollapsed] = useState(false);
+  const [lookAt, setLookAt] = useState<{ lat: number; lng: number; region: string }>({
+    lat: 18.0,
+    lng: 8.5,
+    region: 'Africa',
+  });
+  const [nowUtc, setNowUtc] = useState<Date>(() => new Date());
 
   const onSelectRef = useRef(onSelectRegion);
   onSelectRef.current = onSelectRegion;
@@ -89,6 +147,7 @@ export const InteractiveGlobeCanvas: React.FC<InteractiveGlobeCanvasProps> = ({
   regionsRef.current = regions;
   const autoSpinRef = useRef(autoSpin);
   autoSpinRef.current = autoSpin;
+  const lastLookUpdateRef = useRef(0);
 
   const sceneApiRef = useRef<{
     rebuildData: (
@@ -100,7 +159,13 @@ export const InteractiveGlobeCanvas: React.FC<InteractiveGlobeCanvasProps> = ({
     flyToRegion: (reg: RegionalInterest) => void;
     resetView: () => void;
     setAutoSpin: (enabled: boolean) => void;
+    setSolarMode: (enabled: boolean) => void;
   } | null>(null);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowUtc(new Date()), 30000);
+    return () => window.clearInterval(id);
+  }, []);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -141,11 +206,12 @@ export const InteractiveGlobeCanvas: React.FC<InteractiveGlobeCanvasProps> = ({
     const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x0f172a, 0.85);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xfff1e0, 1.85);
-    keyLight.position.set(6, 5, 7);
+    const keyLight = new THREE.DirectionalLight(0xfff1e0, 2.0);
+    const initialSun = computeSolarSubpoint(new Date());
+    latLngToVector3(initialSun.lat, initialSun.lng, 12, keyLight.position);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.7);
+    const rimLight = new THREE.DirectionalLight(0x60a5fa, 0.55);
     rimLight.position.set(-6, -2, -5);
     scene.add(rimLight);
 
@@ -300,6 +366,17 @@ export const InteractiveGlobeCanvas: React.FC<InteractiveGlobeCanvasProps> = ({
 
         controls.update();
         renderer.render(scene, camera);
+
+        const perfNow = performance.now();
+        if (perfNow - lastLookUpdateRef.current > 120) {
+          lastLookUpdateRef.current = perfNow;
+          const pt = vector3ToLatLng(camera.position);
+          setLookAt({
+            lat: pt.lat,
+            lng: pt.lng,
+            region: describeGeoPoint(pt.lat, pt.lng),
+          });
+        }
 
         const done = () => {
           renderBusy = false;
@@ -459,11 +536,26 @@ export const InteractiveGlobeCanvas: React.FC<InteractiveGlobeCanvasProps> = ({
       requestRender();
     };
 
+    const setSolarMode = (enabled: boolean) => {
+      if (enabled) {
+        const sun = computeSolarSubpoint(new Date());
+        latLngToVector3(sun.lat, sun.lng, 12, keyLight.position);
+        keyLight.intensity = 2.15;
+        hemiLight.intensity = 0.48;
+      } else {
+        keyLight.position.set(6, 5, 7);
+        keyLight.intensity = 1.85;
+        hemiLight.intensity = 0.9;
+      }
+      requestRender();
+    };
+
     sceneApiRef.current = {
       rebuildData,
       flyToRegion,
       resetView,
       setAutoSpin: setAutoSpinEnabled,
+      setSolarMode,
     };
 
     // Raycasting setup (restricted to layer 1 proxy spheres)
@@ -571,16 +663,40 @@ export const InteractiveGlobeCanvas: React.FC<InteractiveGlobeCanvasProps> = ({
     sceneApiRef.current?.setAutoSpin(autoSpin);
   }, [autoSpin]);
 
+  useEffect(() => {
+    sceneApiRef.current?.setSolarMode(solarLighting);
+  }, [solarLighting, nowUtc]);
+
+  const localSolar = formatLocalSolarTime(nowUtc, lookAt.lng);
+  const utcLabel = `${String(nowUtc.getUTCHours()).padStart(2, '0')}:${String(nowUtc.getUTCMinutes()).padStart(2, '0')} UTC`;
+  const utcDateStr = nowUtc.toISOString().slice(0, 10);
+
   return (
     <div className="relative w-full h-[460px] sm:h-[520px] rounded-lg overflow-hidden border border-stone-200 dark:border-zinc-800 bg-[#0b101b]">
       {/* Dedicated empty WebGL mount container */}
       <div ref={mountRef} className="w-full h-full" />
 
-      {/* Minimal Top-Left Title / Hover Readout (no blur over WebGL) */}
+      {/* Subtle Center Crosshair Reticle showing exact look-at point */}
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <div className="relative w-7 h-7">
+          <div className="absolute left-1/2 top-0 bottom-0 w-px -translate-x-1/2 bg-sky-300/45" />
+          <div className="absolute top-1/2 left-0 right-0 h-px -translate-y-1/2 bg-sky-300/45" />
+          <div className="absolute left-1/2 top-1/2 w-2 h-2 -translate-x-1/2 -translate-y-1/2 rounded-full border border-sky-200/80" />
+        </div>
+      </div>
+
+      {/* Compact Top Where & When Readout */}
       <div className="pointer-events-none absolute top-3 left-3 right-3 flex items-start justify-between gap-3">
-        <div className="px-3 py-1.5 rounded bg-[#0f172a]/90 border border-slate-700/80 text-xs text-slate-200">
-          <span className="font-semibold">Global Operating Regions</span>
-          <span className="text-slate-400"> · Drag to rotate · Click marker to inspect</span>
+        <div className="px-3 py-2 rounded-lg bg-[#0f172a]/90 border border-slate-700/80 text-[11px] text-slate-200 space-y-0.5">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            <span className="font-semibold text-white">{lookAt.region}</span>
+            <span className="font-mono text-sky-300">
+              {formatCoord(lookAt.lat, 'N', 'S')}, {formatCoord(lookAt.lng, 'E', 'W')}
+            </span>
+          </div>
+          <div className="text-slate-300 font-mono text-[10px]">
+            Local ~{localSolar.time} ({localSolar.offsetLabel}) · {utcDateStr} {utcLabel}
+          </div>
         </div>
         {hoveredRegion && (
           <div className="px-3 py-1.5 rounded bg-[#0f172a]/95 border border-blue-500/70 text-xs text-slate-100 max-w-xs truncate">
@@ -615,6 +731,18 @@ export const InteractiveGlobeCanvas: React.FC<InteractiveGlobeCanvasProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
+                onClick={() => setSolarLighting((s) => !s)}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border text-xs font-medium transition-colors ${
+                  solarLighting
+                    ? 'bg-amber-600 border-amber-500 text-white'
+                    : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:text-white'
+                }`}
+              >
+                <SunMedium className="w-3 h-3" />
+                {solarLighting ? 'Day/Night: Live' : 'Day/Night: Even'}
+              </button>
+              <button
+                type="button"
                 onClick={() => setAutoSpin((s) => !s)}
                 className={`px-2.5 py-1 rounded border text-xs font-medium transition-colors ${
                   autoSpin
@@ -633,7 +761,7 @@ export const InteractiveGlobeCanvas: React.FC<InteractiveGlobeCanvasProps> = ({
                     : 'bg-slate-800/80 border-slate-700 text-slate-300 hover:text-white'
                 }`}
               >
-                {showArcs ? 'Cross-Region Arcs: On' : 'Cross-Region Arcs: Off'}
+                {showArcs ? 'Arcs: On' : 'Arcs: Off'}
               </button>
             </div>
             <button

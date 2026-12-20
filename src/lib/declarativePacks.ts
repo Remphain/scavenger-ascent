@@ -4,7 +4,7 @@ import type {
   SourceDoc,
 } from '../types/investigation.ts';
 import { computePubKey, isSafeHttpUrl, uid } from './scav.ts';
-import { checkQuestionNeutrality } from '../components/TutorialBanner.tsx';
+import { checkQuestionNeutrality } from './questionNeutrality.ts';
 
 export type DeclarativePackType =
   | 'theme'

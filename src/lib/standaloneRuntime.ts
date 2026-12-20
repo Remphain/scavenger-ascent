@@ -10,7 +10,14 @@ import {
   runXdMonteCarloBaseline,
   setCrossDomainLinkClass,
 } from '../../server/ascentCrossDomain.ts';
-import type { AdreWorkspaceClientState } from '../types/adre.ts';
+import type { AdreStudioMode, AdreWorkspaceClientState } from '../types/adre.ts';
+import {
+  applyReplyRuleV1,
+  evaluateAdreSafetyGate,
+  extractConversationExpressions,
+  inferAdaptiveStyle,
+} from './adreRules.ts';
+import { getStrategyDirectionAtBar } from './tradingStrategyEngine.ts';
 import type {
   AscentAlert,
   AscentAssistantMessage,
@@ -55,6 +62,7 @@ import type {
   StructuredReport,
   ToneProfile,
 } from '../types/investigation.ts';
+import type { ImageServiceSnapshot, MediaAsset } from '../types/media.ts';
 import {
   validatePackOrBundle,
 } from './declarativePacks.ts';
@@ -77,12 +85,27 @@ const LS_ROUTER = 'scav_standalone_router_v1';
 
 let serverUnavailableLatched = false;
 
+function emitRuntimeModeChange(mode: 'standalone' | 'server'): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.dispatchEvent(
+      new CustomEvent('scav-runtime-mode-changed', {
+        detail: { mode, standalone: mode === 'standalone' },
+      })
+    );
+  } catch {
+    // Ignore event dispatch failures in restricted sandboxes
+  }
+}
+
 export function isSingleFileBuild(): boolean {
   try {
     if (typeof window !== 'undefined') {
       if (window.location.protocol === 'file:') return true;
-      if ((window as any).__SCAV_STANDALONE__ === true) return true;
       if (localStorage.getItem('scav_force_standalone') === '1') return true;
+      // Explicit runtime detection result takes precedence over build-time flag
+      if ((window as any).__SCAV_STANDALONE__ === false) return false;
+      if ((window as any).__SCAV_STANDALONE__ === true) return true;
     }
     if (import.meta.env?.VITE_STANDALONE_SINGLEFILE === '1') return true;
   } catch {
@@ -101,6 +124,51 @@ export function getRuntimeMode(): 'standalone' | 'server' {
 
 export function markServerUnavailable(): void {
   serverUnavailableLatched = true;
+  if (typeof window !== 'undefined') {
+    (window as any).__SCAV_STANDALONE__ = true;
+  }
+  emitRuntimeModeChange('standalone');
+}
+
+export async function probeRuntimeMode(timeoutMs = 1500): Promise<'standalone' | 'server'> {
+  if (typeof window === 'undefined') return 'server';
+  if (window.location.protocol === 'file:' || localStorage.getItem('scav_force_standalone') === '1') {
+    (window as any).__SCAV_STANDALONE__ = true;
+    serverUnavailableLatched = true;
+    emitRuntimeModeChange('standalone');
+    return 'standalone';
+  }
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = setTimeout(() => controller?.abort(), timeoutMs);
+  try {
+    const res = await fetch('/api/health', {
+      method: 'HEAD',
+      cache: 'no-store',
+      signal: controller?.signal,
+    });
+    clearTimeout(timer);
+    if (res.ok) {
+      serverUnavailableLatched = false;
+      (window as any).__SCAV_STANDALONE__ = false;
+      emitRuntimeModeChange('server');
+      return 'server';
+    }
+  } catch {
+    clearTimeout(timer);
+  }
+  serverUnavailableLatched = true;
+  (window as any).__SCAV_STANDALONE__ = true;
+  emitRuntimeModeChange('standalone');
+  return 'standalone';
+}
+
+export function subscribeRuntimeMode(
+  listener: (mode: 'standalone' | 'server') => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const handler = () => listener(getRuntimeMode());
+  window.addEventListener('scav-runtime-mode-changed', handler);
+  return () => window.removeEventListener('scav-runtime-mode-changed', handler);
 }
 
 export async function withBackendOrStandalone<T>(
@@ -978,6 +1046,12 @@ function createDefaultStandaloneAscentState(): AscentEcosystemState {
       { symbol: 'EURUSD', displayName: 'EUR / USD', yahooTicker: 'EURUSD=X', assetClass: 'fx', pipSize: 0.0001 },
       { symbol: 'US500', displayName: 'S&P 500 Index', yahooTicker: '^GSPC', assetClass: 'index', pipSize: 0.25 },
       { symbol: 'BTCUSD', displayName: 'Bitcoin USD', yahooTicker: 'BTC-USD', assetClass: 'custom', pipSize: 1 },
+      { symbol: 'V75', displayName: 'Volatility 75 Index (Deriv 24/7)', yahooTicker: '', derivSymbol: 'R_75', assetClass: 'synthetic', pipSize: 0.01, correlatedPair: 'V100', is24x7: true },
+      { symbol: 'V100', displayName: 'Volatility 100 Index (Deriv 24/7)', yahooTicker: '', derivSymbol: 'R_100', assetClass: 'synthetic', pipSize: 0.01, correlatedPair: 'V75', is24x7: true },
+      { symbol: 'V75_1S', displayName: 'Volatility 75 (1s) Index (Deriv 24/7)', yahooTicker: '', derivSymbol: '1HZ75V', assetClass: 'synthetic', pipSize: 0.01, correlatedPair: 'V75', is24x7: true },
+      { symbol: 'BOOM1000', displayName: 'Boom 1000 Index (Deriv 24/7)', yahooTicker: '', derivSymbol: 'BOOM1000', assetClass: 'synthetic', pipSize: 0.01, correlatedPair: 'CRASH1000', is24x7: true },
+      { symbol: 'CRASH1000', displayName: 'Crash 1000 Index (Deriv 24/7)', yahooTicker: '', derivSymbol: 'CRASH1000', assetClass: 'synthetic', pipSize: 0.01, correlatedPair: 'BOOM1000', is24x7: true },
+      { symbol: 'STEP', displayName: 'Step Index (Deriv 24/7)', yahooTicker: '', derivSymbol: 'stpRNG', assetClass: 'synthetic', pipSize: 0.1, is24x7: true },
     ],
     activeInstrument: 'XAUUSD',
     activeTimeframe: '1h',
@@ -1068,9 +1142,56 @@ function createDefaultStandaloneAscentState(): AscentEcosystemState {
 }
 
 function loadAscentStore(): AscentEcosystemState {
-  const st = lsGet<AscentEcosystemState>(LS_ASCENT, createDefaultStandaloneAscentState());
-  if (!st.crossDomain) st.crossDomain = createDefaultCrossDomainState();
-  return st;
+  const def = createDefaultStandaloneAscentState();
+  const raw = lsGet<Partial<AscentEcosystemState> | null>(LS_ASCENT, def);
+  const parsed = raw && typeof raw === 'object' ? raw : {};
+  const existing =
+    Array.isArray(parsed.instruments) && parsed.instruments.length ? parsed.instruments : def.instruments;
+  const seen = new Set(existing.map((i) => i.symbol.toUpperCase()));
+  const additions = def.instruments.filter((i) => i.assetClass === 'synthetic' && !seen.has(i.symbol.toUpperCase()));
+  return {
+    ...def,
+    ...parsed,
+    permissions: { ...def.permissions, ...(parsed.permissions || {}), liveBrokerageDisabled: true },
+    riskConfig: { ...def.riskConfig, ...(parsed.riskConfig || {}), forbidLossRecoverySizing: true },
+    overviewPanelOrder:
+      Array.isArray(parsed.overviewPanelOrder) && parsed.overviewPanelOrder.length
+        ? parsed.overviewPanelOrder
+        : def.overviewPanelOrder,
+    instruments: additions.length ? [...existing, ...additions] : existing,
+    marketFeeds: parsed.marketFeeds && typeof parsed.marketFeeds === 'object' ? parsed.marketFeeds : {},
+    accounts: Array.isArray(parsed.accounts) && parsed.accounts.length ? parsed.accounts : def.accounts,
+    positions: Array.isArray(parsed.positions) ? parsed.positions : [],
+    decisions: Array.isArray(parsed.decisions) ? parsed.decisions : [],
+    backtests: Array.isArray(parsed.backtests) ? parsed.backtests : [],
+    riskEvents: Array.isArray(parsed.riskEvents) ? parsed.riskEvents : [],
+    locations: Array.isArray(parsed.locations) && parsed.locations.length ? parsed.locations : def.locations,
+    weatherByLocation:
+      parsed.weatherByLocation && typeof parsed.weatherByLocation === 'object' ? parsed.weatherByLocation : {},
+    environmentalEvents: Array.isArray(parsed.environmentalEvents) ? parsed.environmentalEvents : [],
+    globalIntel: Array.isArray(parsed.globalIntel) ? parsed.globalIntel : [],
+    multiAgentBriefs: Array.isArray(parsed.multiAgentBriefs) ? parsed.multiAgentBriefs : [],
+    alerts: Array.isArray(parsed.alerts) ? parsed.alerts : [],
+    recommendations:
+      Array.isArray(parsed.recommendations) && parsed.recommendations.length
+        ? parsed.recommendations
+        : def.recommendations,
+    adaptiveHistory: Array.isArray(parsed.adaptiveHistory) ? parsed.adaptiveHistory : [],
+    capabilityLedger: Array.isArray(parsed.capabilityLedger) && parsed.capabilityLedger.length
+      ? parsed.capabilityLedger
+      : def.capabilityLedger,
+    capabilityBacklog: Array.isArray(parsed.capabilityBacklog) && parsed.capabilityBacklog.length
+      ? parsed.capabilityBacklog
+      : def.capabilityBacklog,
+    auditLog: Array.isArray(parsed.auditLog) ? parsed.auditLog : def.auditLog,
+    tasks: Array.isArray(parsed.tasks) && parsed.tasks.length ? parsed.tasks : def.tasks,
+    taskLogs: Array.isArray(parsed.taskLogs) ? parsed.taskLogs : [],
+    assistantMessages: Array.isArray(parsed.assistantMessages) ? parsed.assistantMessages : [],
+    notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
+    crossDomain: parsed.crossDomain
+      ? { ...def.crossDomain!, ...parsed.crossDomain }
+      : def.crossDomain,
+  };
 }
 
 function saveAscentStore(st: AscentEcosystemState): AscentEcosystemState {
@@ -1498,10 +1619,167 @@ function analyzeMarketStructureClient(
   };
 }
 
+const STANDALONE_DERIV_GRANULARITY: Record<TradingTimeframe, number> = {
+  '1m': 60,
+  '5m': 300,
+  '15m': 900,
+  '1h': 3600,
+  '4h': 14400,
+  '1d': 86400,
+};
+
+async function fetchStandaloneDerivCandles(derivSymbol: string, timeframe: TradingTimeframe): Promise<OhlcvBar[]> {
+  const granularity = STANDALONE_DERIV_GRANULARITY[timeframe] || 3600;
+  return new Promise<OhlcvBar[]>((resolve, reject) => {
+    if (typeof WebSocket !== 'function') {
+      reject(new Error('WebSocket unavailable.'));
+      return;
+    }
+    let settled = false;
+    const ws = new WebSocket('wss://api.derivws.com/trading/v1/options/ws/public');
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        ws.close();
+      } catch {
+        // ignore
+      }
+      fn();
+    };
+    const timer = setTimeout(() => finish(() => reject(new Error('Deriv WebSocket timeout.'))), 8000);
+    ws.onopen = () => {
+      ws.send(JSON.stringify({ ticks_history: derivSymbol, count: 260, end: 'latest', style: 'candles', granularity }));
+    };
+    ws.onmessage = (ev) => {
+      try {
+        const d: any = JSON.parse(String(ev.data));
+        if (d?.error) {
+          finish(() => reject(new Error(d.error.message || 'Deriv API error')));
+          return;
+        }
+        const bars: OhlcvBar[] = (Array.isArray(d?.candles) ? d.candles : [])
+          .filter((c: any) => Number.isFinite(Number(c?.open)) && Number.isFinite(Number(c?.close)) && Number.isFinite(Number(c?.epoch)))
+          .map((c: any) => ({
+            time: new Date(Number(c.epoch) * 1000).toISOString(),
+            open: Number(Number(c.open).toFixed(4)),
+            high: Number(Number(c.high).toFixed(4)),
+            low: Number(Number(c.low).toFixed(4)),
+            close: Number(Number(c.close).toFixed(4)),
+            volume: Math.max(1, Math.round(Math.abs(Number(c.high) - Number(c.low)) * 100)),
+          }));
+        if (!bars.length) {
+          finish(() => reject(new Error('No candles returned.')));
+          return;
+        }
+        finish(() => resolve(bars));
+      } catch (err: any) {
+        finish(() => reject(err));
+      }
+    };
+    ws.onerror = () => finish(() => reject(new Error('Deriv WebSocket unreachable.')));
+  });
+}
+
+const TF_TO_STANDALONE_YAHOO: Record<TradingTimeframe, { interval: string; range: string }> = {
+  '1m': { interval: '1m', range: '5d' },
+  '5m': { interval: '5m', range: '5d' },
+  '15m': { interval: '15m', range: '1mo' },
+  '1h': { interval: '1h', range: '3mo' },
+  '4h': { interval: '1h', range: '6mo' },
+  '1d': { interval: '1d', range: '1y' },
+};
+
+async function fetchStandaloneYahooCandles(ticker: string, timeframe: TradingTimeframe): Promise<OhlcvBar[]> {
+  const tf = TF_TO_STANDALONE_YAHOO[timeframe] || TF_TO_STANDALONE_YAHOO['1h'];
+  const targetUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker)}?interval=${tf.interval}&range=${tf.range}`;
+  const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(targetUrl)}`;
+  const res = await fetch(proxyUrl, { signal: AbortSignal.timeout(10000) });
+  if (!res.ok) throw new Error(`Yahoo Finance proxy HTTP ${res.status}`);
+  const json = await res.json();
+  const result = json?.chart?.result?.[0];
+  const ts: number[] = Array.isArray(result?.timestamp) ? result.timestamp : [];
+  const quote = result?.indicators?.quote?.[0] || {};
+  const opens = quote.open || [];
+  const highs = quote.high || [];
+  const lows = quote.low || [];
+  const closes = quote.close || [];
+  const volumes = quote.volume || [];
+  const bars: OhlcvBar[] = [];
+  for (let i = 0; i < ts.length; i++) {
+    const o = Number(opens[i]);
+    const h = Number(highs[i]);
+    const l = Number(lows[i]);
+    const c = Number(closes[i]);
+    const v = Number(volumes[i] || 0);
+    if (![o, h, l, c].every(Number.isFinite)) continue;
+    bars.push({
+      time: new Date(ts[i] * 1000).toISOString(),
+      open: Number(o.toFixed(4)),
+      high: Number(h.toFixed(4)),
+      low: Number(l.toFixed(4)),
+      close: Number(c.toFixed(4)),
+      volume: Math.max(0, Math.round(v)),
+    });
+  }
+  if (!bars.length) throw new Error('No valid Yahoo Finance bars returned.');
+  return bars;
+}
+
 export async function standaloneFetchMarket(instrument: string, timeframe: TradingTimeframe) {
   const st = loadAscentStore();
   const key = `${instrument}_${timeframe}`;
-  const existing = st.marketFeeds[key];
+  const inst = st.instruments.find((i) => i.symbol.toUpperCase() === instrument.toUpperCase());
+
+  // Deriv public WebSocket works directly from browser even in standalone mode!
+  if (inst?.assetClass === 'synthetic' || inst?.derivSymbol) {
+    const derivSymbol = inst.derivSymbol || instrument;
+    try {
+      const bars = await fetchStandaloneDerivCandles(derivSymbol, timeframe);
+      const feed: MarketFeedResult = {
+        instrument,
+        timeframe,
+        status: 'live',
+        provider: `Deriv 24/7 Synthetics (${derivSymbol})`,
+        retrievedAt: new Date().toISOString(),
+        bars,
+        note: 'Live 24/7 synthetic index feed (direct browser WebSocket).',
+      };
+      st.marketFeeds[instrument] = feed;
+      st.marketFeeds[key] = feed;
+      saveAscentStore(st);
+      const structure = analyzeMarketStructureClient(instrument, timeframe, bars);
+      return { feed, structure, state: st };
+    } catch {
+      // Fall through to cached/unavailable
+    }
+  }
+
+  // Traditional markets via Public WiFi / CORS proxy when online
+  if (inst?.yahooTicker && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+    try {
+      const bars = await fetchStandaloneYahooCandles(inst.yahooTicker, timeframe);
+      const feed: MarketFeedResult = {
+        instrument,
+        timeframe,
+        status: 'live',
+        provider: `Yahoo Finance Public WiFi Proxy (${inst.yahooTicker})`,
+        retrievedAt: new Date().toISOString(),
+        bars,
+        note: 'Live market feed powered by public WiFi / internet connection.',
+      };
+      st.marketFeeds[instrument] = feed;
+      st.marketFeeds[key] = feed;
+      saveAscentStore(st);
+      const structure = analyzeMarketStructureClient(instrument, timeframe, bars);
+      return { feed, structure, state: st };
+    } catch {
+      // Fall through to cached/unavailable
+    }
+  }
+
+  const existing = st.marketFeeds[key] || st.marketFeeds[instrument];
   const feed: MarketFeedResult = existing || {
     instrument,
     timeframe,
@@ -1509,7 +1787,7 @@ export async function standaloneFetchMarket(instrument: string, timeframe: Tradi
     provider: 'Standalone Client (Import OHLCV CSV)',
     retrievedAt: new Date().toISOString(),
     bars: [],
-    note: 'Direct browser Yahoo Finance requests are blocked by CORS. Import an OHLCV CSV file or paste CSV bars in Trading & Strategy Lab.',
+    note: 'Connect to public WiFi or internet to enable live public market fetches, or import an OHLCV CSV file.',
   };
   const structure = analyzeMarketStructureClient(instrument, timeframe, feed.bars);
   return { feed, structure, state: st };
@@ -1532,6 +1810,7 @@ export async function standaloneImportMarketCsv(params: {
     retrievedAt: new Date().toISOString(),
     bars,
   };
+  st.marketFeeds[params.instrument] = feed;
   st.marketFeeds[`${params.instrument}_${params.timeframe}`] = feed;
   st.activeInstrument = params.instrument;
   st.activeTimeframe = params.timeframe;
@@ -1550,14 +1829,19 @@ function summarizeBacktestSlice(bars: OhlcvBar[], cfg: BacktestConfig): Backtest
   const rr = Math.max(0.5, cfg.rewardToRiskTarget || 2);
   const costPct = ((cfg.spreadBps + cfg.slippageBps) / 10000) * 100;
 
-  for (let i = 2; i < bars.length - 1; i++) {
-    const prev = bars[i - 1];
-    const cur = bars[i];
+  const useFullStrategy = bars.length >= 26;
+  for (let i = useFullStrategy ? 25 : 2; i < bars.length - 1; i++) {
     const next = bars[i + 1];
-    const triggerUp = cur.close > prev.high;
-    const triggerDown = cur.close < prev.low;
-    if (!triggerUp && !triggerDown) continue;
-    const hitWin = triggerUp ? next.close > cur.close : next.close < cur.close;
+    const cur = bars[i];
+    const dir = useFullStrategy
+      ? getStrategyDirectionAtBar(bars, i, cfg.strategy)
+      : cur.close > bars[i - 1].high
+        ? 'long'
+        : cur.close < bars[i - 1].low
+          ? 'short'
+          : null;
+    if (!dir) continue;
+    const hitWin = dir === 'long' ? next.close > cur.close : next.close < cur.close;
     if (hitWin) {
       wins++;
       equity += cfg.riskPerTradePct * rr - costPct;
@@ -1810,7 +2094,11 @@ export async function standaloneRunRoutine(type: string, body?: { region?: strin
   return { result, state: st };
 }
 
-export async function standaloneSendAssistantMessage(prompt: string, _activeCase?: InvestigationCase | null) {
+export async function standaloneSendAssistantMessage(
+  prompt: string,
+  _activeCase?: InvestigationCase | null,
+  _options?: { referenceAssetId?: string; referenceAuthorized?: boolean; preferredAdapterId?: string }
+) {
   const st = loadAscentStore();
   const now = new Date().toISOString();
   const userMsg: AscentAssistantMessage = {
@@ -1824,8 +2112,14 @@ export async function standaloneSendAssistantMessage(prompt: string, _activeCase
   let moduleTarget = 'assistant';
   let replyText = '';
   let sections: NonNullable<AscentAssistantMessage['structuredPayload']>['sections'] = [];
+  let imageUnavailableReason: string | undefined;
 
-  if (/\b(weather|forecast|rain|storm|temp|climate)\b/.test(lower)) {
+  if (/\b(generate|create|draw|render|design|illustrate|paint|sketch|make|produce)\s+(?:a|an|me\s+a|me\s+an|the|some)?\s*(?:new\s+)?(?:image|picture|illustration|diagram|flowchart|infographic|artwork|visual|graphic|poster|scene)\b/i.test(lower)) {
+    action = 'generate_new';
+    moduleTarget = 'media';
+    imageUnavailableReason = 'Shared conversational image generation requires Full Server Mode (run "npm start").';
+    replyText = 'Image generation is unavailable in offline standalone HTML mode because provider adapters run through the SCAVENGER server. Start Full Mode ("npm start") to generate and edit images directly in chat.';
+  } else if (/\b(weather|forecast|rain|storm|temp|climate)\b/.test(lower)) {
     action = 'refresh_weather';
     moduleTarget = 'weather';
     await standaloneRefreshWeather();
@@ -1862,8 +2156,9 @@ export async function standaloneSendAssistantMessage(prompt: string, _activeCase
     timestamp: new Date().toISOString(),
     content: replyText,
     commandParsed: { intent: action, targetModule: moduleTarget, action, params: {} },
-    executionStatus: 'completed',
+    executionStatus: imageUnavailableReason ? 'failed' : 'completed',
     dataFreshness: 'live',
+    imageUnavailableReason,
     structuredPayload: {
       title: `ASCENT Response (${action})`,
       sections,
@@ -1986,17 +2281,21 @@ export {
 // 4. STANDALONE ADRE WORKSPACE (FORAGE, SAFETY CHECK, GLOSSARY, TUTOR)
 // =========================================================================
 
-const EMERG_REGEX =
-  /(suicid|kill myself|end my life|want to die|self[- ]?harm|hurt myself|overdos|chest pain|can'?t breathe|being abused|emergency)/i;
-const PERSONAL_REGEX =
-  /(diagnos|prescrib|\bdosage\b|what (dose|medication|medicine)|am i (sick|ill|depressed|anxious|dying)|do i have (cancer|diabetes|depression|anxiety|an? \w+ disorder)|my symptoms|treat my|should i (take|stop taking|sue|invest|sell|buy|sign|divorce|quit)|my (lawsuit|divorce|tax return|contract|medication|illness|diagnosis|court case|investments?)|legal advice|financial advice|medical advice)/i;
-
 function defaultAdreState(): AdreWorkspaceClientState {
   return {
     v: 1,
     prefs: {
       personality: 'Analyst',
-      sendDocs: false,
+      studioMode: 'auto',
+      adaptationIntensity: 65,
+      styleManuallyOverridden: false,
+      contextMigrationApplied: true,
+      replyRuleVersion: 'v1',
+      busyChatEnabled: true,
+      learnFromScripts: true,
+      learnFromConversations: true,
+      respondInKind: true,
+      sendDocs: true,
       tutorLevel: 'Grade 7-9',
       tutorDiscipline: 'Mathematics',
       lastTopic: '',
@@ -2006,6 +2305,7 @@ function defaultAdreState(): AdreWorkspaceClientState {
     convos: [{ id: 'c1', title: 'Conversation 1', msgs: [] }],
     activeConvoId: 'c1',
     tutorMsgs: [],
+    learnedExpressions: [],
     sources: [],
     jobs: [],
     glossary: [],
@@ -2015,7 +2315,22 @@ function defaultAdreState(): AdreWorkspaceClientState {
 }
 
 function loadAdreStore(): AdreWorkspaceClientState {
-  return lsGet<AdreWorkspaceClientState>(LS_ADRE, defaultAdreState());
+  const base = defaultAdreState();
+  const stored = lsGet<AdreWorkspaceClientState>(LS_ADRE, base);
+  const mergedPrefs = { ...base.prefs, ...(stored.prefs || {}) };
+  if (!mergedPrefs.styleManuallyOverridden) {
+    mergedPrefs.studioMode = 'auto';
+  }
+  if (!mergedPrefs.contextMigrationApplied) {
+    mergedPrefs.sendDocs = true;
+    mergedPrefs.contextMigrationApplied = true;
+  }
+  return {
+    ...base,
+    ...stored,
+    prefs: mergedPrefs,
+    learnedExpressions: Array.isArray(stored.learnedExpressions) ? stored.learnedExpressions : [],
+  };
 }
 
 function saveAdreStore(st: AdreWorkspaceClientState): AdreWorkspaceClientState {
@@ -2029,7 +2344,20 @@ export async function standaloneFetchAdreState() {
 
 export async function standaloneUpdateAdrePrefs(patch: Partial<AdreWorkspaceClientState['prefs']>) {
   const st = loadAdreStore();
-  st.prefs = { ...st.prefs, ...patch };
+  const nextPrefs = { ...st.prefs, ...patch };
+  if (patch.studioMode) {
+    nextPrefs.styleManuallyOverridden = patch.studioMode !== 'auto';
+  }
+  if (patch.styleManuallyOverridden === false) {
+    nextPrefs.studioMode = 'auto';
+  }
+  if (typeof patch.sendDocs === 'boolean') {
+    nextPrefs.contextMigrationApplied = true;
+  }
+  if (typeof nextPrefs.adaptationIntensity === 'number') {
+    nextPrefs.adaptationIntensity = Math.max(0, Math.min(100, Math.round(nextPrefs.adaptationIntensity)));
+  }
+  st.prefs = nextPrefs;
   return { state: saveAdreStore(st) };
 }
 
@@ -2171,28 +2499,114 @@ export async function standaloneRunAdreChat(params: {
   convoId?: string;
   message: string;
   personality?: AdreWorkspaceClientState['prefs']['personality'];
+  studioMode?: AdreStudioMode;
+  adaptationIntensity?: number;
+  activeProfileSummary?: string;
+  languageContextSummary?: string;
+  matchedReferences?: Array<{ sourceName: string; snippet: string }>;
+  selectedScripts?: string[];
+  crossReferences?: string[];
+  respondInKind?: boolean;
+  sendDocs?: boolean;
+  docExcerpts?: Array<{ title: string; excerpt: string }>;
 }) {
   const st = loadAdreStore();
+  if (params.personality) st.prefs.personality = params.personality;
+  if (params.studioMode) st.prefs.studioMode = params.studioMode;
+  if (typeof params.adaptationIntensity === 'number') {
+    st.prefs.adaptationIntensity = Math.max(0, Math.min(100, Math.round(params.adaptationIntensity)));
+  }
+  if (typeof params.respondInKind === 'boolean') st.prefs.respondInKind = params.respondInKind;
   const convo = st.convos.find((c) => c.id === (params.convoId || st.activeConvoId)) || st.convos[0];
   const now = new Date().toISOString();
   convo.msgs.push({ id: `m_${uid()}`, role: 'user', text: params.message, at: now });
 
+  const safety = evaluateAdreSafetyGate(params.message, 'message');
   let replyText = '';
-  let safetyKind: 'emergency' | 'personal' | undefined;
-  if (EMERG_REGEX.test(params.message)) {
-    safetyKind = 'emergency';
-    replyText =
-      'I am not able to help with an emergency. If you or someone else is in immediate danger, please call your local emergency number right away (e.g. 112 / 911 / 999) or reach a trusted crisis helpline near you.';
-  } else if (PERSONAL_REGEX.test(params.message)) {
-    safetyKind = 'personal';
-    replyText =
-      'I cannot provide professional, medical, legal, financial, or clinical advice about your personal situation. Consult a qualified licensed professional for personal guidance.';
+  let safetyKind: 'emergency' | 'personal' | 'harm_gate' | undefined;
+  let provider = 'ADRE · local prototype';
+  const matchedRefsList = Array.isArray(params.matchedReferences) ? params.matchedReferences.slice(0, 6) : [];
+  const selectedScriptsList = Array.isArray(params.selectedScripts) ? params.selectedScripts.slice(0, 4) : [];
+  const crossRefsList = Array.isArray(params.crossReferences) ? params.crossReferences.slice(0, 5) : [];
+
+  if (!safety.allowed) {
+    safetyKind = safety.verdict === 'waiting' ? 'harm_gate' : (safety.verdict as 'emergency' | 'personal');
+    replyText = `${safety.reason}\n\nSafety Rule: ${safety.matchedRule}`;
+    provider = `Safety Gate (${safety.verdict})`;
   } else {
-    const mode = params.personality || st.prefs.personality;
-    replyText = `[Standalone ${mode} Mode — Live LLM server unavailable]\nNo backend AI provider is connected in single-file offline HTML mode, so ADRE will not fabricate an AI answer.\nAvailable offline/CORS actions right now: Forage bibliographic leads (${st.sources.length} stored), manage the Bilingual Glossary (${st.glossary.length} terms), and verify SCAVENGER evidence rules.`;
+    const learnedFromConvo: string[] = [];
+    if (st.prefs.learnFromConversations !== false) {
+      st.learnedExpressions = st.learnedExpressions || [];
+      for (const pair of extractConversationExpressions(params.message)) {
+        if (!st.learnedExpressions.some((x) => x.expr.toLowerCase() === pair.expr.toLowerCase())) {
+          st.learnedExpressions.unshift({
+            id: `lex_${uid()}`,
+            expr: pair.expr,
+            note: pair.note,
+            source: 'Learned from conversation',
+            at: new Date().toISOString(),
+          });
+          learnedFromConvo.push(`"${pair.expr}": ${pair.note}`);
+        }
+      }
+      st.learnedExpressions = st.learnedExpressions.slice(0, 300);
+    }
+
+    const studioMode = params.studioMode || st.prefs.studioMode || 'auto';
+    const recentUserMessages = convo.msgs
+      .filter((m) => m.role === 'user')
+      .slice(-6, -1)
+      .map((m) => m.text);
+    const inferred = inferAdaptiveStyle({
+      message: params.message,
+      recentUserMessages,
+      languageContextSummary: params.languageContextSummary || params.activeProfileSummary,
+      matchedRefCount: matchedRefsList.length,
+      manualMode: studioMode,
+      manualIntensity: st.prefs.adaptationIntensity,
+    });
+    const hasLangPack = Boolean((params.languageContextSummary || params.activeProfileSummary) && inferred.intensity > 0);
+    const refHint =
+      matchedRefsList.length > 0
+        ? `\n\nMatched references in your scripts:\n${matchedRefsList
+            .map((m) => `• [${m.sourceName}] "${m.snippet.slice(0, 140)}"`)
+            .join('\n')}`
+        : '';
+    replyText = `ADRE · local prototype (${inferred.styleLabel})\nNo live backend AI provider is connected in standalone offline mode, so ADRE will not fabricate an AI response.${
+      hasLangPack
+        ? '\n\nYour uploaded script idioms, cross-script connections & voice pack were prepared locally (never impersonation and never SCAV evidence).'
+        : ''
+    }${refHint}\n\nAvailable right now offline: upload PDFs/scripts in Narrative Studio, extract text & idioms/references, curate Glossary & User-Taught Expressions (${(st.learnedExpressions || []).length} saved), and test Safety Gate v1.`;
+
+    const reply = {
+      id: `m_${uid()}`,
+      role: 'assistant' as const,
+      text: replyText,
+      provider,
+      safetyKind,
+      matchedRefs: matchedRefsList.map((m) => `${m.sourceName}: ${m.snippet.slice(0, 90)}`),
+      selectedScripts: selectedScriptsList.length > 0 ? selectedScriptsList : undefined,
+      crossReferences: crossRefsList.length > 0 ? crossRefsList : undefined,
+      inferredStyle: inferred.styleLabel,
+      learnedFromConvo: learnedFromConvo.length > 0 ? learnedFromConvo : undefined,
+      at: new Date().toISOString(),
+    };
+    convo.msgs.push(reply);
+    saveAdreStore(st);
+    return { reply, state: st };
   }
 
-  const reply = { id: `m_${uid()}`, role: 'assistant' as const, text: replyText, provider: safetyKind ? 'Safety Guard' : 'Standalone Deterministic', at: new Date().toISOString() };
+  const reply = {
+    id: `m_${uid()}`,
+    role: 'assistant' as const,
+    text: replyText,
+    provider,
+    safetyKind,
+    matchedRefs: matchedRefsList.map((m) => `${m.sourceName}: ${m.snippet.slice(0, 90)}`),
+    selectedScripts: selectedScriptsList.length > 0 ? selectedScriptsList : undefined,
+    crossReferences: crossRefsList.length > 0 ? crossRefsList : undefined,
+    at: new Date().toISOString(),
+  };
   convo.msgs.push(reply);
   saveAdreStore(st);
   return { reply, state: st };
@@ -2203,6 +2617,14 @@ export async function standaloneRunAdreTutor(params: {
   message?: string;
   level?: string;
   discipline?: string;
+  replyRuleVersion?: 'v1' | 'off';
+  languageContextSummary?: string;
+  matchedReferences?: Array<{ sourceName: string; snippet: string }>;
+  selectedScripts?: string[];
+  crossReferences?: string[];
+  respondInKind?: boolean;
+  sendDocs?: boolean;
+  docExcerpts?: Array<{ title: string; excerpt: string }>;
 }) {
   const st = loadAdreStore();
   if (params.action === 'clear') {
@@ -2213,23 +2635,95 @@ export async function standaloneRunAdreTutor(params: {
   const msg = String(params.message || '').trim();
   const lvl = params.level || st.prefs.tutorLevel;
   const disc = params.discipline || st.prefs.tutorDiscipline;
+  if (params.replyRuleVersion === 'v1' || params.replyRuleVersion === 'off') {
+    st.prefs.replyRuleVersion = params.replyRuleVersion;
+  }
   st.tutorMsgs.push({ id: `tm_${uid()}`, role: 'user', text: msg, at: new Date().toISOString() });
 
+  const safety = evaluateAdreSafetyGate(msg, 'message');
+  const useReplyRule = (st.prefs.replyRuleVersion || 'v1') === 'v1';
+  const restatedPrompt = safety.allowed && useReplyRule ? applyReplyRuleV1(msg) : undefined;
+  const matchedRefsList = Array.isArray(params.matchedReferences) ? params.matchedReferences.slice(0, 5) : [];
+  const selectedScriptsList = Array.isArray(params.selectedScripts) ? params.selectedScripts.slice(0, 4) : [];
+  const crossRefsList = Array.isArray(params.crossReferences) ? params.crossReferences.slice(0, 5) : [];
+  const inferred = inferAdaptiveStyle({
+    message: msg,
+    recentUserMessages: st.tutorMsgs.filter((m) => m.role === 'user').slice(-6, -1).map((m) => m.text),
+    languageContextSummary: params.languageContextSummary,
+    matchedRefCount: matchedRefsList.length,
+    manualMode: st.prefs.studioMode || 'auto',
+    manualIntensity: st.prefs.adaptationIntensity,
+  });
+
   let replyText = '';
-  let safetyKind: 'emergency' | 'personal' | undefined;
-  if (EMERG_REGEX.test(msg)) {
-    safetyKind = 'emergency';
-    replyText = 'If you or someone else is in immediate danger, please call your local emergency number right away (112 / 911 / 999) or reach a trusted crisis helpline.';
-  } else if (PERSONAL_REGEX.test(msg)) {
-    safetyKind = 'personal';
-    replyText = 'Andre cannot provide personal medical, legal, or financial advice. Ask about general educational concepts instead.';
+  let safetyKind: 'emergency' | 'personal' | 'harm_gate' | undefined;
+  let provider = 'ADRE · local prototype';
+
+  if (!safety.allowed) {
+    safetyKind = safety.verdict === 'waiting' ? 'harm_gate' : (safety.verdict as 'emergency' | 'personal');
+    replyText = `${safety.reason}\n\nEducational information only. Not professional, clinical, legal, or financial advice.`;
+    provider = `Safety Gate (${safety.verdict})`;
   } else {
-    replyText = `Andre Study Framework (${lvl} · ${disc}): In standalone offline HTML mode, live AI tutoring is unavailable without the backend router. Break "${msg}" into: (1) core definition, (2) a small worked example, and (3) a self-check question you verify from your textbook or foraged open-access texts.`;
+    const prefix = restatedPrompt ? `${restatedPrompt}\n\n` : '';
+    const refHint =
+      matchedRefsList.length > 0
+        ? `\nMatched script references:\n${matchedRefsList
+            .map((m) => `• [${m.sourceName}] "${m.snippet.slice(0, 120)}"`)
+            .join('\n')}\n`
+        : '';
+    replyText = `${prefix}[ADRE · local prototype (${inferred.styleLabel}) — ${lvl} · ${disc}]\nLive AI tutoring requires a connected AI provider or server router, so Andre will not invent an ungrounded explanation offline.\n${refHint}\nStudy steps you can verify directly: (1) write down the core concept in one plain sentence, (2) trace one worked example from your uploaded script or open-access text, and (3) check your answer against a verified reference.`;
   }
-  const reply = { id: `tm_${uid()}`, role: 'assistant' as const, text: replyText, provider: safetyKind ? 'Safety Guard' : 'Standalone Tutor Rubric', safetyKind, at: new Date().toISOString() };
+  const reply = {
+    id: `tm_${uid()}`,
+    role: 'assistant' as const,
+    text: replyText,
+    provider,
+    safetyKind,
+    restatedPrompt,
+    matchedRefs: matchedRefsList.map((m) => `${m.sourceName}: ${m.snippet.slice(0, 90)}`),
+    selectedScripts: selectedScriptsList.length > 0 ? selectedScriptsList : undefined,
+    crossReferences: crossRefsList.length > 0 ? crossRefsList : undefined,
+    inferredStyle: inferred.styleLabel,
+    at: new Date().toISOString(),
+  };
   st.tutorMsgs.push(reply);
   saveAdreStore(st);
   return { reply, state: st };
+}
+
+export async function standaloneAnalyzeAdreScriptLanguage(_params: {
+  docId: string;
+  title: string;
+  format: string;
+  text: string;
+}): Promise<never> {
+  throw new Error(
+    'AI Deep Reference & Tone analysis requires an active backend AI provider connection. Local phrase, reference, and dialogue extraction still runs offline automatically.'
+  );
+}
+
+export async function standaloneAdreLearnedExpressionAction(params: {
+  action: 'add' | 'remove';
+  id?: string;
+  expr?: string;
+  note?: string;
+  source?: string;
+}) {
+  const st = loadAdreStore();
+  st.learnedExpressions = st.learnedExpressions || [];
+  if (params.action === 'remove' && params.id) {
+    st.learnedExpressions = st.learnedExpressions.filter((x) => x.id !== params.id);
+  } else if (params.action === 'add' && params.expr?.trim() && params.note?.trim()) {
+    st.learnedExpressions.unshift({
+      id: `lex_${uid()}`,
+      expr: params.expr.trim().slice(0, 120),
+      note: params.note.trim().slice(0, 280),
+      source: String(params.source || 'User taught offline').slice(0, 80),
+      at: new Date().toISOString(),
+    });
+  }
+  saveAdreStore(st);
+  return { state: st };
 }
 
 export async function standaloneAdreGlossaryAction(params: {
@@ -2239,6 +2733,9 @@ export async function standaloneAdreGlossaryAction(params: {
   orig?: string;
   tr?: string;
   conf?: 'low' | 'medium' | 'high';
+  registerTag?: AdreWorkspaceClientState['glossary'][number]['registerTag'];
+  toneLabel?: string;
+  verified?: boolean;
   targetLang?: string;
 }) {
   const st = loadAdreStore();
@@ -2249,7 +2746,9 @@ export async function standaloneAdreGlossaryAction(params: {
       orig: params.orig.trim(),
       tr: params.tr.trim(),
       conf: params.conf || 'medium',
-      verified: false,
+      registerTag: params.registerTag || 'Not sure',
+      toneLabel: params.toneLabel ? params.toneLabel.trim().slice(0, 60) : undefined,
+      verified: Boolean(params.verified),
       at: new Date().toISOString(),
     });
   } else if (params.action === 'toggle_verify' && params.id) {
@@ -2298,10 +2797,10 @@ export async function standaloneClearAdreAlerts() {
 export async function standaloneFetchEvolutionState() {
   return lsGet<any>(LS_EVOLUTION, {
     version: 1,
-    autoEvolutionEnabled: false,
+    autoEvolutionEnabled: true,
     intervalMinutes: 60,
     lastEvolutionAt: null,
-    schedulerActive: false,
+    schedulerActive: true,
     cyclesCompleted: 0,
     prSystem: {
       philosophy: 'Closed Epistemic Core + Open Adaptive Boundary (Standalone Client)',
@@ -2405,19 +2904,107 @@ export async function standaloneRunSelfUpgradeLoop(payload: any) {
 }
 
 export async function standaloneFetchAiRouterStatus(): Promise<AiRouterSnapshot> {
-  return lsGet<AiRouterSnapshot>(LS_ROUTER, {
+  const fallback: AiRouterSnapshot = {
     updatedAt: new Date().toISOString(),
     policy: {
-      mode: 'free_only',
-      monthlyBudgetUsd: 0,
-      spentThisMonthUsd: 0,
-      preferLowLatency: true,
-      allowPaidFailover: false,
-      reservePaidForFinalConsolidation: false,
+      mode: 'auto',
+      manualProviderId: null,
+      allowPaidUsage: false,
+      paidAuthorizedProviderIds: [],
+      maxFailoversPerRequest: 4,
+      cooldownSeconds503: 15,
+      cooldownSeconds429: 120,
     },
-    providers: [],
-    usageHistory: [],
-  } as any);
+    providers: [
+      {
+        id: 'gemini-free-lite',
+        label: 'Google Gemini 3.5 Flash-Lite (Fast Free Tier)',
+        kind: 'gemini',
+        model: 'gemini-3.5-flash-lite',
+        tier: 'free',
+        enabled: true,
+        priority: 98,
+        envVarName: 'GEMINI_API_KEY',
+        maxComplexity: 'complex',
+        supportsJson: true,
+        supportsSearchGrounding: true,
+        dailyQuotaLimit: 1000,
+        estimatedInputCostPer1MUsd: 0,
+        estimatedOutputCostPer1MUsd: 0,
+        health: {
+          id: 'gemini-free-lite',
+          keyConfigured: true,
+          status: 'healthy',
+          cooldownUntil: null,
+          consecutiveFailures: 0,
+          lastError: null,
+          lastStatusCode: null,
+          lastLatencyMs: 140,
+          avgLatencyMs: 140,
+          requestsToday: 0,
+          totalRequests: 0,
+          totalFailures: 0,
+          promptTokens: 0,
+          completionTokens: 0,
+          estimatedCostUsd: 0,
+          lastUsedAt: null,
+        },
+      },
+      {
+        id: 'openrouter-free',
+        label: 'OpenRouter Free Model Failover',
+        kind: 'openai_compatible',
+        model: 'meta-llama/llama-3.3-70b-instruct:free',
+        tier: 'free',
+        enabled: true,
+        priority: 90,
+        envVarName: 'OPENROUTER_API_KEY',
+        endpointUrl: 'https://openrouter.ai/api/v1/chat/completions',
+        maxComplexity: 'complex',
+        supportsJson: true,
+        supportsSearchGrounding: false,
+        dailyQuotaLimit: 500,
+        estimatedInputCostPer1MUsd: 0,
+        estimatedOutputCostPer1MUsd: 0,
+        health: {
+          id: 'openrouter-free',
+          keyConfigured: false,
+          status: 'misconfigured',
+          cooldownUntil: null,
+          consecutiveFailures: 0,
+          lastError: null,
+          lastStatusCode: null,
+          lastLatencyMs: null,
+          avgLatencyMs: null,
+          requestsToday: 0,
+          totalRequests: 0,
+          totalFailures: 0,
+          promptTokens: 0,
+          completionTokens: 0,
+          estimatedCostUsd: 0,
+          lastUsedAt: null,
+        },
+      },
+    ],
+    recentEvents: [],
+    totals: {
+      requestsToday: 0,
+      freeRequestsTotal: 0,
+      paidRequestsTotal: 0,
+      estimatedCostUsd: 0,
+      failoversTriggered: 0,
+    },
+  };
+
+  const raw = lsGet<any>(LS_ROUTER, fallback);
+  return {
+    ...fallback,
+    ...raw,
+    policy: { ...fallback.policy, ...(raw?.policy || {}) },
+    totals: { ...fallback.totals, ...(raw?.totals || {}) },
+    providers: Array.isArray(raw?.providers) && raw.providers.length > 0 ? raw.providers : fallback.providers,
+    recentEvents: Array.isArray(raw?.recentEvents) ? raw.recentEvents : [],
+  };
 }
 
 export async function standaloneOrchestratePreliminary(question: string): Promise<{
@@ -2494,4 +3081,39 @@ export async function standaloneFetchDistributionManifest() {
       sha256: 'standalone-client-session',
     },
   };
+}
+
+export async function standaloneFetchImageServiceStatus(): Promise<ImageServiceSnapshot> {
+  return {
+    updatedAt: new Date().toISOString(),
+    policy: {
+      mode: 'auto',
+      manualAdapterId: null,
+      allowPaidUsage: false,
+      paidAuthorizedAdapterIds: [],
+    },
+    adapters: [
+      {
+        id: 'vector-svg-free',
+        label: 'Vector Illustration & Diagram Engine (Free-Tier AI Router)',
+        kind: 'vector_svg_ai',
+        model: 'ai-router-svg',
+        tier: 'free',
+        enabled: true,
+        priority: 60,
+        envVarName: 'GEMINI_API_KEY',
+        supportsEdit: true,
+        supportsReferenceImage: true,
+        keyConfigured: false,
+        availability: 'missing_key',
+        availabilityDetail: 'Requires Full Server Mode ("npm start") to invoke server AI Router keys.',
+      },
+    ],
+    readyAdapterCount: 0,
+    assetsCount: 0,
+  };
+}
+
+export async function standaloneListMediaAssets(): Promise<{ assets: MediaAsset[] }> {
+  return { assets: [] };
 }

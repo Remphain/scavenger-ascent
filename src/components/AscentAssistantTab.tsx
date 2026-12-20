@@ -5,16 +5,15 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
-  Compass,
   CornerDownLeft,
-  FileSearch,
-  Globe,
+  Image as ImageIcon,
   Loader2,
-  RefreshCw,
   Send,
+  ShieldAlert,
   Sparkles,
-  TrendingUp,
+  Upload,
   User,
+  X,
   Zap,
 } from 'lucide-react';
 import type {
@@ -24,13 +23,26 @@ import type {
   AscentEcosystemState,
 } from '../types/ascent.ts';
 import type { InvestigationCase } from '../types/investigation.ts';
-import { clearAscentAssistantHistoryApi, sendAscentAssistantMessageApi } from '../lib/api.ts';
+import type { ChatImageAttachment, ImageServiceSnapshot, MediaAsset } from '../types/media.ts';
+import {
+  clearAscentAssistantHistoryApi,
+  fetchImageServiceStatusApi,
+  fetchMediaAssetsApi,
+  sendAscentAssistantMessageApi,
+  uploadMediaReferenceApi,
+} from '../lib/api.ts';
+import {
+  ChatImageAttachmentCard,
+  type StudioHandoffPayload,
+} from './ChatImageAttachmentCard.tsx';
 
 interface Props {
   state: AscentEcosystemState;
   activeCase: InvestigationCase | null;
   onStateUpdate: (state: AscentEcosystemState) => void;
   onNavigateSection?: (sectionKey: any) => void;
+  onUpdateCase?: (updater: (c: InvestigationCase) => InvestigationCase) => void;
+  onOpenInPhotoStudio?: (handoff: StudioHandoffPayload) => void;
 }
 
 const QUICK_COMMANDS = [
@@ -49,20 +61,90 @@ export const AscentAssistantTab: React.FC<Props> = ({
   activeCase,
   onStateUpdate,
   onNavigateSection,
+  onUpdateCase,
+  onOpenInPhotoStudio,
 }) => {
   const [messages, setMessages] = useState<AscentAssistantMessage[]>(state.assistantMessages || []);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [imageStatus, setImageStatus] = useState<ImageServiceSnapshot | null>(null);
+  const [libraryAssets, setLibraryAssets] = useState<MediaAsset[]>([]);
+  const [selectedRefAssetId, setSelectedRefAssetId] = useState('');
+  const [referenceAuthorized, setReferenceAuthorized] = useState(false);
+  const [uploadingRef, setUploadingRef] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const refUploadInputRef = useRef<HTMLInputElement | null>(null);
+
+  const refreshMediaContext = async () => {
+    try {
+      const [statusRes, assetsRes] = await Promise.all([
+        fetchImageServiceStatusApi(),
+        fetchMediaAssetsApi(activeCase?.id),
+      ]);
+      setImageStatus(statusRes);
+      setLibraryAssets(assetsRes.assets || []);
+    } catch {
+      // Keep chat responsive even if media status endpoint fails
+    }
+  };
 
   useEffect(() => {
     setMessages(state.assistantMessages || []);
   }, [state.assistantMessages]);
 
   useEffect(() => {
+    void refreshMediaContext();
+    const onUpdated = () => {
+      void refreshMediaContext();
+    };
+    window.addEventListener('scavenger-media-updated', onUpdated);
+    return () => window.removeEventListener('scavenger-media-updated', onUpdated);
+  }, [activeCase?.id]);
+
+  useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, sending]);
+
+  const handleUploadReference = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setError('Please upload a PNG, JPEG, or WebP image file as reference.');
+      return;
+    }
+    setUploadingRef(true);
+    setError(null);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read image file.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await uploadMediaReferenceApi({
+        name: file.name,
+        dataUrl,
+        caseId: activeCase?.id,
+        caseTitle: activeCase?.title,
+        sourceContext: 'scavenger_chat',
+        authorized: referenceAuthorized,
+      });
+      setSelectedRefAssetId(res.asset.id);
+      await refreshMediaContext();
+      window.dispatchEvent(new CustomEvent('scavenger-media-updated'));
+    } catch (err: any) {
+      setError(err?.message || 'Could not upload reference image.');
+    } finally {
+      setUploadingRef(false);
+    }
+  };
+
+  const handleRefineImage = (att: ChatImageAttachment) => {
+    setSelectedRefAssetId(att.assetId);
+    setReferenceAuthorized(true);
+    setInput((prev) => (prev.trim().toLowerCase().startsWith('refine') ? prev : 'Refine this image: '));
+    inputRef.current?.focus();
+  };
 
   const handleSend = async (textToSend?: string) => {
     const text = (textToSend || input).trim();
@@ -78,13 +160,22 @@ export const AscentAssistantTab: React.FC<Props> = ({
       sender: 'user',
       timestamp: new Date().toISOString(),
       content: text,
+      referenceAssetId: selectedRefAssetId || undefined,
     };
     setMessages((prev) => [...prev, tempUserMsg]);
 
     try {
-      const res = await sendAscentAssistantMessageApi(text, activeCase);
+      const res = await sendAscentAssistantMessageApi(text, activeCase, {
+        referenceAssetId: selectedRefAssetId || undefined,
+        referenceAuthorized,
+      });
       onStateUpdate(res.state);
       setMessages(res.state.assistantMessages);
+      if (res.message?.imageAttachment) {
+        setSelectedRefAssetId('');
+        await refreshMediaContext();
+        window.dispatchEvent(new CustomEvent('scavenger-media-updated'));
+      }
     } catch (err: any) {
       setError(err?.message || 'Failed to execute assistant command.');
     } finally {
@@ -320,6 +411,28 @@ export const AscentAssistantTab: React.FC<Props> = ({
                   {/* Primary text content */}
                   <div className="whitespace-pre-wrap font-sans text-xs">{m.content}</div>
 
+                  {m.imageUnavailableReason && !m.imageAttachment && (
+                    <div className="mt-2 flex items-start gap-2 rounded-lg border border-amber-700/60 bg-amber-950/40 p-2.5 text-[11px] text-amber-200">
+                      <ShieldAlert className="h-4 w-4 shrink-0 text-amber-400 mt-0.5" />
+                      <div>
+                        <div className="font-semibold">Image generation unavailable / blocked</div>
+                        <div className="text-amber-200/90 mt-0.5">{m.imageUnavailableReason}</div>
+                      </div>
+                    </div>
+                  )}
+
+                  {m.imageAttachment && (
+                    <ChatImageAttachmentCard
+                      attachment={m.imageAttachment}
+                      sourceContext="scavenger_chat"
+                      activeCase={activeCase}
+                      onUpdateCase={onUpdateCase}
+                      onRefine={handleRefineImage}
+                      onOpenInPhotoStudio={onOpenInPhotoStudio}
+                      variant="dark"
+                    />
+                  )}
+
                   {/* Structured Payload Rendering (Cards, Metrics, Sources, Actions) */}
                   {m.structuredPayload && (
                     <div className="mt-3 space-y-3 pt-2">
@@ -418,6 +531,79 @@ export const AscentAssistantTab: React.FC<Props> = ({
         <div ref={endRef} />
       </div>
 
+      {/* Shared Image & Reference Controls Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/70 px-3 py-2 text-[11px] text-slate-300">
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium border ${
+              imageStatus && imageStatus.readyAdapterCount > 0
+                ? 'border-emerald-700/60 bg-emerald-950/50 text-emerald-300'
+                : 'border-amber-700/60 bg-amber-950/50 text-amber-300'
+            }`}
+          >
+            <ImageIcon className="h-3 w-3" />
+            {imageStatus && imageStatus.readyAdapterCount > 0
+              ? `Image Engine Ready (${imageStatus.readyAdapterCount} active)`
+              : 'Image Adapters Unconfigured'}
+          </span>
+
+          <input
+            ref={refUploadInputRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleUploadReference(f);
+              e.target.value = '';
+            }}
+          />
+          <button
+            type="button"
+            disabled={uploadingRef}
+            onClick={() => refUploadInputRef.current?.click()}
+            className="inline-flex items-center gap-1 rounded border border-slate-700 bg-slate-800 px-2 py-1 text-slate-200 hover:bg-slate-700 disabled:opacity-50"
+          >
+            <Upload className="h-3 w-3" />
+            {uploadingRef ? 'Uploading...' : 'Attach Reference'}
+          </button>
+
+          <select
+            value={selectedRefAssetId}
+            onChange={(e) => setSelectedRefAssetId(e.target.value)}
+            className="max-w-[200px] rounded border border-slate-700 bg-slate-950 px-2 py-1 text-slate-200"
+            title="Select image from Shared Studio & Chat Library"
+          >
+            <option value="">No reference ({libraryAssets.length} in library)</option>
+            {libraryAssets.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.title.slice(0, 32)} ({a.origin === 'uploaded_reference' ? 'Ref' : 'Gen'})
+              </option>
+            ))}
+          </select>
+
+          {selectedRefAssetId && (
+            <button
+              type="button"
+              onClick={() => setSelectedRefAssetId('')}
+              className="inline-flex items-center gap-0.5 rounded border border-slate-700 px-1.5 py-0.5 text-slate-400 hover:text-slate-100"
+              title="Clear selected reference"
+            >
+              <X className="h-3 w-3" /> Clear
+            </button>
+          )}
+        </div>
+
+        <label className="inline-flex items-center gap-1.5 cursor-pointer text-slate-300">
+          <input
+            type="checkbox"
+            checked={referenceAuthorized}
+            onChange={(e) => setReferenceAuthorized(e.target.checked)}
+          />
+          <span>Authorise reference image for AI transformation</span>
+        </label>
+      </div>
+
       {/* Input Form Bar */}
       <form
         onSubmit={(e) => {
@@ -427,11 +613,12 @@ export const AscentAssistantTab: React.FC<Props> = ({
         className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/90 p-2 shadow-sm"
       >
         <input
+          ref={inputRef}
           type="text"
           value={input}
           disabled={sending}
           onChange={(e) => setInput(e.target.value)}
-          placeholder='Ask ASCENT anything (e.g. "Give me my morning intelligence briefing", "Analyse XAUUSD")...'
+          placeholder='Ask ASCENT anything or request an image (e.g. "Create a diagram of shipping corridors", "Refine this image...")'
           className="flex-1 bg-transparent px-3 py-2 text-xs text-slate-100 placeholder-slate-400 focus:outline-none"
         />
         <button

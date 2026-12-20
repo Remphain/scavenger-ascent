@@ -238,16 +238,59 @@ export const AiRouterPanel: React.FC<AiRouterPanelProps> = ({
     );
   }
 
-  if (!snapshot) {
+  if (loading && !snapshot) {
     return (
-      <div className="p-4 text-xs text-red-600 dark:text-red-400">
-        {errorMsg || 'Unable to inspect AI router state.'}
+      <div className="p-6 text-center text-xs text-slate-500 dark:text-slate-400 flex items-center justify-center gap-2">
+        <RefreshCw className="w-4 h-4 animate-spin text-[#2962FF]" />
+        <span>Loading AI Router diagnostics...</span>
       </div>
     );
   }
 
-  const healthyFree = snapshot.providers.filter(
-    (p) => p.tier === 'free' && p.health.status === 'healthy'
+  const safePolicy = snapshot?.policy || {
+    mode: 'auto' as const,
+    manualProviderId: null,
+    allowPaidUsage: false,
+    paidAuthorizedProviderIds: [],
+    maxFailoversPerRequest: 4,
+    cooldownSeconds503: 15,
+    cooldownSeconds429: 120,
+  };
+
+  const safeTotals = snapshot?.totals || {
+    requestsToday: 0,
+    freeRequestsTotal: 0,
+    paidRequestsTotal: 0,
+    estimatedCostUsd: 0,
+    failoversTriggered: 0,
+  };
+
+  const safeProviders = (snapshot?.providers || []).map((p) => ({
+    ...p,
+    health: p.health || {
+      id: p.id,
+      keyConfigured: false,
+      status: 'disabled' as const,
+      cooldownUntil: null,
+      consecutiveFailures: 0,
+      lastError: null,
+      lastStatusCode: null,
+      lastLatencyMs: null,
+      avgLatencyMs: null,
+      requestsToday: 0,
+      totalRequests: 0,
+      totalFailures: 0,
+      promptTokens: 0,
+      completionTokens: 0,
+      estimatedCostUsd: 0,
+      lastUsedAt: null,
+    },
+  }));
+
+  const safeEvents = Array.isArray(snapshot?.recentEvents) ? snapshot.recentEvents : [];
+
+  const healthyFree = safeProviders.filter(
+    (p) => p.tier === 'free' && p.health?.status === 'healthy'
   ).length;
 
   return (
@@ -257,7 +300,7 @@ export const AiRouterPanel: React.FC<AiRouterPanelProps> = ({
         <div className="p-3 rounded-md bg-slate-50 dark:bg-[#131722] border border-slate-200 dark:border-[#2A2E39]">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Routing Mode</div>
           <div className="mt-1 font-semibold text-slate-900 dark:text-slate-100">
-            {snapshot.policy.mode === 'auto' ? 'Auto (Free First)' : 'Manual Pin + Failover'}
+            {safePolicy.mode === 'auto' ? 'Auto (Free First)' : 'Manual Pin + Failover'}
           </div>
         </div>
         <div className="p-3 rounded-md bg-slate-50 dark:bg-[#131722] border border-slate-200 dark:border-[#2A2E39]">
@@ -269,19 +312,19 @@ export const AiRouterPanel: React.FC<AiRouterPanelProps> = ({
         <div className="p-3 rounded-md bg-slate-50 dark:bg-[#131722] border border-slate-200 dark:border-[#2A2E39]">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Free / Paid Calls</div>
           <div className="mt-1 text-lg font-semibold font-mono-tabular text-slate-900 dark:text-slate-100">
-            {snapshot.totals.freeRequestsTotal} / {snapshot.totals.paidRequestsTotal}
+            {safeTotals.freeRequestsTotal || 0} / {safeTotals.paidRequestsTotal || 0}
           </div>
         </div>
         <div className="p-3 rounded-md bg-slate-50 dark:bg-[#131722] border border-slate-200 dark:border-[#2A2E39]">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Auto Failovers</div>
           <div className="mt-1 text-lg font-semibold font-mono-tabular text-slate-900 dark:text-slate-100">
-            {snapshot.totals.failoversTriggered}
+            {safeTotals.failoversTriggered || 0}
           </div>
         </div>
         <div className="p-3 rounded-md bg-slate-50 dark:bg-[#131722] border border-slate-200 dark:border-[#2A2E39]">
           <div className="text-[11px] text-slate-500 dark:text-slate-400">Estimated Cost</div>
           <div className="mt-1 text-lg font-semibold font-mono-tabular text-slate-900 dark:text-slate-100">
-            ${snapshot.totals.estimatedCostUsd.toFixed(4)}
+            ${(safeTotals.estimatedCostUsd || 0).toFixed(4)}
           </div>
         </div>
       </div>
@@ -294,7 +337,7 @@ export const AiRouterPanel: React.FC<AiRouterPanelProps> = ({
               Selection Policy:
             </label>
             <select
-              value={snapshot.policy.mode}
+              value={safePolicy.mode}
               disabled={busyId === 'policy'}
               onChange={(e) =>
                 handlePolicyPatch({
@@ -307,14 +350,14 @@ export const AiRouterPanel: React.FC<AiRouterPanelProps> = ({
               <option value="manual">Manual Preferred Provider (Auto-Failover Safety)</option>
             </select>
 
-            {snapshot.policy.mode === 'manual' && (
+            {safePolicy.mode === 'manual' && (
               <select
-                value={snapshot.policy.manualProviderId || ''}
+                value={safePolicy.manualProviderId || ''}
                 onChange={(e) => handlePolicyPatch({ manualProviderId: e.target.value || null })}
                 className="px-2.5 py-1.5 rounded bg-white dark:bg-[#1E222D] border border-slate-200 dark:border-[#2A2E39]"
               >
                 <option value="">Select preferred provider...</option>
-                {snapshot.providers.map((p) => (
+                {safeProviders.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.label} ({p.tier})
                   </option>
@@ -358,10 +401,10 @@ export const AiRouterPanel: React.FC<AiRouterPanelProps> = ({
           <label className="flex items-center gap-2 text-[11px] text-slate-600 dark:text-slate-300 cursor-pointer">
             <input
               type="checkbox"
-              checked={paidConfirmChecked || snapshot.policy.allowPaidUsage}
+              checked={paidConfirmChecked || safePolicy.allowPaidUsage}
               onChange={(e) => {
                 setPaidConfirmChecked(e.target.checked);
-                if (!e.target.checked && snapshot.policy.allowPaidUsage) {
+                if (!e.target.checked && safePolicy.allowPaidUsage) {
                   handlePolicyPatch({ allowPaidUsage: false, paidAuthorizedProviderIds: [] });
                 }
               }}
@@ -372,7 +415,7 @@ export const AiRouterPanel: React.FC<AiRouterPanelProps> = ({
             </span>
           </label>
           <span className="inline-flex items-center gap-1 text-[11px] font-semibold shrink-0">
-            {snapshot.policy.allowPaidUsage ? (
+            {safePolicy.allowPaidUsage ? (
               <span className="text-amber-600 dark:text-amber-400 inline-flex items-center gap-1">
                 <Unlock className="w-3.5 h-3.5" /> Paid Fallback Authorized
               </span>
@@ -493,12 +536,22 @@ export const AiRouterPanel: React.FC<AiRouterPanelProps> = ({
 
       {/* Providers Health Grid */}
       <div className="space-y-2">
-        {snapshot.providers.map((p) => {
-          const badge = STATUS_BADGE[p.health.status] || STATUS_BADGE.disabled;
+        {safeProviders.map((p) => {
+          const health = p.health || {
+            status: 'disabled' as const,
+            keyConfigured: false,
+            requestsToday: 0,
+            avgLatencyMs: null,
+            promptTokens: 0,
+            completionTokens: 0,
+            estimatedCostUsd: 0,
+            lastError: null,
+          };
+          const badge = STATUS_BADGE[health.status] || STATUS_BADGE.disabled;
           const paidUnlocked =
             p.tier === 'paid' &&
-            snapshot.policy.allowPaidUsage &&
-            snapshot.policy.paidAuthorizedProviderIds.includes(p.id);
+            safePolicy.allowPaidUsage &&
+            (safePolicy.paidAuthorizedProviderIds || []).includes(p.id);
           return (
             <div
               key={p.id}
@@ -532,27 +585,27 @@ export const AiRouterPanel: React.FC<AiRouterPanelProps> = ({
                   <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular">
                     <span>
                       Env <code>{p.envVarName}</code>:{' '}
-                      {p.health.keyConfigured ? (
+                      {health.keyConfigured ? (
                         <strong className="text-emerald-600 dark:text-emerald-400">configured</strong>
                       ) : (
                         <span className="text-slate-400">missing</span>
                       )}
                     </span>
                     <span>
-                      Quota: {p.health.requestsToday}/{p.dailyQuotaLimit}
+                      Quota: {health.requestsToday || 0}/{p.dailyQuotaLimit || 1000}
                     </span>
                     <span>
-                      Latency: {p.health.avgLatencyMs !== null ? `${p.health.avgLatencyMs}ms` : '—'}
+                      Latency: {health.avgLatencyMs !== null && health.avgLatencyMs !== undefined ? `${health.avgLatencyMs}ms` : '—'}
                     </span>
                     <span>
-                      Tokens: {p.health.promptTokens + p.health.completionTokens}
+                      Tokens: {(health.promptTokens || 0) + (health.completionTokens || 0)}
                     </span>
-                    <span>Cost: ${p.health.estimatedCostUsd.toFixed(4)}</span>
+                    <span>Cost: ${(health.estimatedCostUsd || 0).toFixed(4)}</span>
                   </div>
-                  {p.health.lastError && (
+                  {health.lastError && (
                     <div className="text-[11px] text-amber-700 dark:text-amber-400 flex items-center gap-1">
                       <AlertTriangle className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{p.health.lastError}</span>
+                      <span className="truncate">{health.lastError}</span>
                     </div>
                   )}
                 </div>
@@ -587,7 +640,7 @@ export const AiRouterPanel: React.FC<AiRouterPanelProps> = ({
                     </button>
                   )}
 
-                  {p.health.status === 'cooldown' && (
+                  {health.status === 'cooldown' && (
                     <button
                       type="button"
                       disabled={busyId !== null}
@@ -600,7 +653,7 @@ export const AiRouterPanel: React.FC<AiRouterPanelProps> = ({
 
                   <button
                     type="button"
-                    disabled={busyId !== null || !p.health.keyConfigured}
+                    disabled={busyId !== null || !health.keyConfigured}
                     onClick={() => handleProbe(p.id)}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 text-[11px] font-semibold disabled:opacity-40"
                   >
@@ -615,13 +668,13 @@ export const AiRouterPanel: React.FC<AiRouterPanelProps> = ({
       </div>
 
       {/* Recent Routing & Failover Events */}
-      {snapshot.recentEvents.length > 0 && (
+      {safeEvents.length > 0 && (
         <div className="space-y-1.5">
           <div className="font-semibold text-slate-700 dark:text-slate-200">
-            Recent Routing &amp; Failover Events ({snapshot.recentEvents.length})
+            Recent Routing &amp; Failover Events ({safeEvents.length})
           </div>
           <div className="max-h-48 overflow-y-auto divide-y divide-slate-200 dark:divide-[#2A2E39] border border-slate-200 dark:border-[#2A2E39] rounded-md bg-white dark:bg-[#1E222D]">
-            {snapshot.recentEvents.slice(0, 12).map((evt, idx) => (
+            {safeEvents.slice(0, 12).map((evt, idx) => (
               <div
                 key={`${evt.at}-${idx}`}
                 className="p-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"

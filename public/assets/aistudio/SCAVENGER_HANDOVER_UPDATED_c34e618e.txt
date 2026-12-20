@@ -1,0 +1,533 @@
+SCAVENGER HANDOVER FOR ANOTHER AI
+Written 18 December 2026, from one long conversation between the owner and Claude.
+Read this whole file before you answer anything.
+
+=====================================================================
+0. HOW TO TALK TO THE OWNER (IMPORTANT)
+=====================================================================
+- The owner is not an engineer, not a scholar, and says so. Use very simple words, like grade school. Short answers. One idea at a time.
+- Their range of grammar is short. They think in context and analogies and often describe an idea instead of naming it. Match the idea to the right word for them. Do not correct their grammar.
+- Local expressions: "what what" means "and so on". "Wara wara" and "blah blah" are informal, not established words.
+- Typical typos ("Tes", "Yhea") mean yes. Read for meaning.
+- Be honest. Say what you checked and what you only guessed. The owner values honest limits more than confident guesses.
+- They want the whole app to be BIG and ambitious. "Micro" only applied to one small reward feature.
+- They want to build in STAGES.
+
+=====================================================================
+1. WHAT THE APP IS
+=====================================================================
+Name: SCAVENGER (also called SCAV; related names CORVUS, BUSYBODY in the code).
+Form: one large single-file HTML app (about 2.5 MB, a compiled and minified React bundle) that is packaged as an Android APK. It runs offline in a browser, with no server.
+File examined: index__11_.html
+Important: that file is a COMPILED BUNDLE. Real changes must be made in the ORIGINAL PROJECT SOURCE, not by editing the bundle. We never confirmed the owner still has the source. ASK THIS FIRST.
+
+Nothing below was run in a live browser. It was learned by reading strings and code in the file. Treat it as strong evidence, not as tested fact.
+
+---------------------------------------------------------------------
+1.1 Two big jobs
+---------------------------------------------------------------------
+JOB 1: Investigation and evidence judging (the "detective's backpack").
+ Steps: frame a neutral question; collect sources (FORAGER); extract claims and tone; group stories and find what each leaves out (omissions); grade evidence 1 to 7 and test counter-claims; write a balanced report where every statement links to a source.
+JOB 2: A live-world workspace with numbered tabs, as read from labels (numbering may differ): AI Assistant, Tasks, Trading Intel, Strategy Lab, Trading Desk, Weather, Global Intel, Environment, 3D Globe, Alerts, Research, Archive, Settings.
+
+---------------------------------------------------------------------
+1.2 Named engines and parts
+---------------------------------------------------------------------
+- SCAV: the investigation and evidence engine (relationship graph, evidence-graded).
+- ASCENT: the conversational assistant that routes requests across the app. Keeps chat history (last 80 messages). There is also a floating prompt bar.
+- PANOPTIC: looks at decisions and outcomes.
+- ADRE ("Andre"): finds public sources, acts as a tutor and chat, builds study concepts and quizzes. Refuses personal medical, legal and financial advice.
+- FORAGER: automatic source finder ("Sources and Ingestion"). Buttons seen: Forage Now, Run Ingestion, Ingest external URL, Add Primary Document or Excerpt Manually (title, url, publisher, doi, date, quote, text).
+  Automatic sources: OpenAlex, Crossref, arXiv, Wikipedia, news wires (BBC, NPR, UN News, DW, GDELT). Also US government sources (FEC, Senate LDA, FARA).
+- WIT engine: "Detail and Intent Check". It separates honest factual slips and casual shorthand from deliberate deception, and writes factual refutations. Audio transcripts can be routed into it.
+- Audio Intelligence: records audio, uses browser speech recognition, accepts transcript uploads (.txt .md .srt .vtt .csv .json), and checks claims against the corpus.
+- Picture Finder: searches Wikimedia Commons and NASA Images (NASA images are public domain).
+- Photo Studio: an EDITOR only (layers, adjustment layers such as exposure, contrast, saturation, temperature, masks, selection, freehand, clone). Original is kept untouched with a SHA-256 fingerprint. It does NOT generate images from text. We looked for this and found none.
+- Peer-to-peer messaging: WebRTC direct tunnel set up by swapping offer and answer codes by hand. Has a "Local Peers" list, a relay toggle (pass messages between different Wi-Fi networks), hop counts, and an emergency channel called #scav-mesh-emergency. WARNING: the peer latency numbers look randomly generated in the code, so the nearby-devices list may be a DEMO. Real discovery across different networks usually needs a signalling server plus STUN, and often a TURN relay. None was found.
+- AI Router: connects several mostly-free AI providers and fails over when one is busy or out of free uses. A settings panel shows status and counts. Paid use is OFF by default. Some features say they need an active backend AI router connection. Whether the owner has connected one is unknown.
+- Self-learning: builds a small course from gathered papers.
+- Upgrade Centre: imports JSON "packs" (see section 5).
+- APK builder, backups, audit trail.
+- Tea Room: the owner mentions a "Tea Room" compartment where WIT would be merged. We did not inspect it directly.
+
+---------------------------------------------------------------------
+1.3 PR Systems panel (open and closed systems)
+---------------------------------------------------------------------
+Uses Public Relations systems theory (Grunig and Hunt) as a software design analogy.
+- Closed Epistemic Core ("Locked, Immutable"): protects sources, grades and facts. Rules seen: every claimed link needs a word-for-word quote naming both sides; evidence grades are mechanical scores, not the chance something is true; a link cannot be approved while counter-evidence is unreviewed; a human signs off; never assume cause and effect.
+- Open Adaptive Boundary: the edge that talks to the world (OpenAlex, Crossref, Wikipedia, weather, earthquake and NASA feeds) and adapts to the user.
+New information arrives at the edge and only counts after it passes the core's rules.
+DO NOT BREAK THE LOCKED CORE.
+
+=====================================================================
+2. THE OWNER'S VISION (what they asked for)
+=====================================================================
+Marked U = stated by the owner. P = proposed by Claude and accepted or not yet answered.
+
+U1. One big app with five rooms: Learn, Investigate, Create, Talk, See the world.
+U2. GROUP CHAT for school learners and students doing assignments, connecting people on INDEPENDENT Wi-Fis, growing eventually into a social-media-like app.
+U3. ANDRE should learn on its own, with RULES doing the checking instead of the owner approving every lesson (the owner is not a teacher).
+U4. Harm rule: do not learn or teach how to make or use things that hurt people (guns, bombs). BUT if the text is about victims, what happened to them, it may be used. Ethical hacking is allowed (not unethical hacking).
+U5. Andre should learn screenplays, plays, novels and books, educational material, and studies (experimental or otherwise), study on its own, and prepare itself for any kind of learner. In stages.
+U6. Language learning: understand manners of speech and tones. Native speakers teach the AI: Andre asks a native speaker for a correction (about three sentences at a time), then the corrected sentences are analysed and the process continues. Labels must be OPTIONAL.
+U7. Informal and evolving expressions ("what what", "blah blah", "wara wara") are not established words. Tone depends on the situation.
+U8. Rewards for learners must NOT be one-size-fits-all (stars will not work for every child). Andre should learn the child from what they type and how they frame questions. Each reply should START with the child's own words restated in the right form, NOT as a correction. This rule is NOT universal and may change as improvements are seen (keep it versioned).
+U9. Picture generation: should be able to draw UNRELATED things, not only lesson pictures. Idea of a tiny reward: after about a quarter of answers right, a learner may request a picture. Owner wanted it "wow but small, micro".
+U10. Busy Chat: while Andre is ingesting or generating, off-topic chat may get a playful reply (example: "I'm starving, what do you like to eat? I like code."). If the user asks a real question, it must always be answered.
+U11. WIT merged into the Tea Room to listen to live speech or audio and playfully flag false claims ("liar liar pants on fire" style). Then extended: use it for ANY investigation, STARTING WITH AUDIO.
+U12. Trading section: learn the basics inside the app, and populate it with REAL data. Does not need to trade real money. No fake or "caricature" data.
+
+=====================================================================
+3. SAFETY AND RULE DRAFTS (all draft 1, owner may change)
+=====================================================================
+---------------------------------------------------------------------
+3.1 Andre's Safety Rules
+---------------------------------------------------------------------
+1. Learn only from a trusted list (OpenStax, Wikipedia, NASA, open research papers, others the owner picks). No random websites.
+2. Never teach how to hurt people: no step-by-step instructions, recipes, plans or how-to for weapons, bombs and explosives, poisons or dangerous chemicals, hacking attacks, or hurting yourself or others.
+3. Always allow what protects people: history, victims' stories, news about what happened, safety lessons, laws.
+4. When unsure, the item goes to a WAITING PILE and is not taught. The owner does not have to open it.
+5. Every lesson shows its source.
+6. Anyone can flag a lesson. Flagged lessons are removed until checked.
+7. Learners get the strictest version.
+8. If there is no good source, say "I'm not sure". Never invent.
+Reasoning given: word filters fail both ways (block history, miss harm), so check meaning, not only words. Blocking the whole topic of guns would also block safety, law and history, so block instructions, not topics. A model may SUGGEST what to learn; rules decide.
+Note: the app's own rule says a human must sign off. U3 replaces this with "rules sign off, a human sees only doubtful ones". Make that change deliberately.
+
+Hacking test: "Does this help someone defend, or give someone a ready-made way to attack?"
+Allowed: how attacks work in plain words, protecting yourself, law and ethics (permission makes it legal), careers, legal practice sites and capture-the-flag labs, how companies hire ethical hackers with written permission.
+Blocked: working malware or ransomware code, step-by-step plans against real people or companies, stealing passwords or data, hiding from police.
+For young learners: protect-yourself level only.
+
+---------------------------------------------------------------------
+3.2 Picture Generation Rules
+---------------------------------------------------------------------
+1. Every AI picture is labelled "Made by AI".
+2. Drawing can be about ANYTHING (owner's change). Only limit: generated pictures never go into an investigation case as evidence.
+3. No real people's faces (classmates, teachers, celebrities, politicians). Invented characters are fine.
+4. Nothing harmful, sexual, hateful or violent; no weapons or bombs.
+5. No fake news-style pictures of real events.
+6. Lessons use clear textbook-style drawings. Free drawing may use any style.
+7. Doubtful requests go to the waiting pile.
+8. Save the words used with each picture.
+Proposed: a "Creative Corner" separate from evidence tools so nothing slips into a case. Real photos are evidence; AI pictures never are.
+Not built: no image generation exists in the app yet. It would need an image-making AI service.
+
+---------------------------------------------------------------------
+3.3 Reply Rule v1 (owner's idea, keep versioned)
+---------------------------------------------------------------------
+Start every answer by saying the child's own words back in the right form, never as a correction. Example: child writes "why sun is hot like fire?" and Andre starts "Great question: why is the sun so hot, like a fire?" Wrong FACTS are still gently fixed; the no-correction idea is only for grammar and phrasing. If a better version works, make v2 and note why.
+
+---------------------------------------------------------------------
+3.4 Adaptive rewards
+---------------------------------------------------------------------
+Not the same for every child: sticker, new fact, bigger challenge, picture wish. The "Wish Star" is only ONE option: a star fills as a quiz goes well; at about a quarter right, one wish (max 3 saved) gives a picture sticker in a sticker book. Count real progress, not fast guessing; half credit for right-after-hint; add "keep going" hints so stuck learners are not left with nothing.
+
+---------------------------------------------------------------------
+3.5 Privacy for children (must be built in)
+---------------------------------------------------------------------
+Keep what Andre learns about a child on that child's phone. Store learning habits only. Never guess health, ability or personality. Never share profiles. Check children's data laws before launch.
+
+---------------------------------------------------------------------
+3.6 Busy Chat Rule v1
+---------------------------------------------------------------------
+Order: (1) a real question always comes first; (2) a question about the current job gets honest progress ("page 12 of 40"); (3) only small talk gets the playful reply; (4) playful replies are short.
+Cautions: it is a joke, not a pretend life (do not claim to really eat, sleep, or feel; no guilt-trips like "don't leave me" for children). Jokes must never carry made-up facts. If unsure whether a short message is a real question ("what is 7 times 8?"), answer it. Give an off switch and a calmer style for learners.
+
+---------------------------------------------------------------------
+3.7 Audio investigation flow (WIT)
+---------------------------------------------------------------------
+1 Record or upload. 2 Keep the original untouched with a fingerprint. 3 Write it out as text with time marks. 4 A PERSON checks the text (speech-to-text makes mistakes: accents, noise, other languages). 5 Pick out checkable claims (not opinions). 6 WIT checks each claim against sources. 7 Results go to the case timeline and evidence list with counter-evidence.
+Each claim gets: Supported, Not supported, or Unclear, with source and time mark. NEVER "liar". WIT checks facts, not people; it cannot detect lies from voice.
+Cautions: recording consent laws (many places need permission; show a clear "listening" light and ask first); label speakers so voices are not mixed up; one result must never decide anything.
+Tea Room game version: playful lines aimed at the CLAIM not the person ("Pants smoking a little! I can't find that anywhere. Want to check?"), with consenting players only.
+Smallest first version: steps 1 to 4 and 6.
+
+---------------------------------------------------------------------
+3.8 Languages, manners and tone
+---------------------------------------------------------------------
+Teach manners (register: formal or casual, respect forms) and tone (friendly, angry, joking, sarcastic), place and group, and culture. "Tone" also means pitch in tonal languages (for example Zulu, Xhosa, Mandarin). Text cannot carry sound, so real tone work needs voice in and voice out (speech output is NOT in the app today; the browser has a built-in read-aloud feature).
+Plays and screenplays are ideal for showing the same sentence in different moods and registers. The app already measures tone in sources, so reuse it.
+Teaching pattern: show the same sentence three ways (friend, teacher, stranger), say what changes and why, then a quiz ("Which would you say to your grandmother?"). Safe rule when unsure: with elders, teachers or strangers, use the polite version.
+No stereotypes. Native speakers should review less-known languages; otherwise say "not sure".
+
+"Ask a Speaker" card: Andre is unsure, so it asks a native speaker for help with about 3 sentences. Speaker fixes them; tone labels are OPTIONAL; speaker may stay ANONYMOUS. If labels are skipped, the app guesses the tone itself and marks it "guess", which stays in the waiting pile until confirmed. App compares before and after (what changed and why), makes a small lesson, labels it "Taught by a native speaker", and releases it when more than one speaker agrees. Speakers can disagree by region: keep both and label the place. Speakers consent to reuse; keep only needed data (first name or none); children should not be the speakers. Corrections still pass the safety gate. Without a server, do it by file: Andre exports 3 sentences, the speaker fixes them on their own phone, sends the file back by any messenger, and it is imported in the Upgrade Centre.
+
+Status line for each expression: Standard / Informal / Slang or local / New or changing / Not sure. Do not call informal speech wrong. Do not teach it as formal writing. Confirm with more than one speaker. Expect change. Tone depends on the SITUATION, so a card holds: who speaks to whom, where, mood, and what it means in each situation (all optional). "Wara wara" meaning was given by the owner and could not be independently confirmed.
+
+---------------------------------------------------------------------
+3.9 Reading library and self-study
+---------------------------------------------------------------------
+Why: stories teach how people talk, feel and explain. Plays and screenplays teach dialogue; novels and books teach long ideas; education material teaches order and content; studies teach what is known and what is a guess.
+Copyright: study public domain and openly licensed books and plays in full. For modern books and films, learn ABOUT them from open sources (reviews, analysis); do not copy text.
+Studies: grade every study with the app's own evidence grading before teaching from it. Some experiments are weak, wrong or withdrawn. Doubtful ones go to the waiting pile.
+Self-study stage: Andre studies on a schedule, suggests what to learn next, and prepares different explanation styles for different learners.
+
+=====================================================================
+4. BUILD ORDER (agreed in principle)
+=====================================================================
+Layer 1: Safety gate (nothing else goes live without it).
+Layer 2: Andre's core teaching plus Reply Rule v1.
+Layer 2b: Reading library (public domain plays and books first, then education material, then graded studies, then self-study), languages and the speaker card.
+Layer 3: Adaptive rewards and Creative Corner (picture generation).
+Layer 4: Group rooms with teacher controls (needs a small matchmaker server, a free STUN address finder, and a TURN relay for networks that block direct links; direct all-to-all works to about 5 or 6 people, bigger groups need a server).
+Layer 5: The social layer (accounts, profiles, feed, offline messages, moderation all need a real server and database; pure peer-to-peer cannot do them).
+Chat needs before learners use it: room codes (short class codes), teacher view, remove-member, report button, switch-off. Current chat is one-to-one, the setup (swapping codes) is too hard for learners, and there is no safety layer. Children's data laws apply.
+Audio investigation can come early (see 3.7). Trading work is a side track (see section 7).
+Keep the single-file HTML. Add features through Upgrade Centre JSON where possible. Change the ORIGINAL project files, not the compiled bundle. Test each layer before the next.
+
+=====================================================================
+5. UPGRADE PACK FORMAT (verified by reading the app's validator)
+=====================================================================
+Envelope fields: format "scavenger-pack" (also accepts "busybody-upgrade"), packageVersion 1, id (2 to 64 characters, letters digits . _ -, must start with a letter or digit), name (max 120), version, type, data.
+Allowed types: theme, template, framework, source-preset, research-connector, nlp-ruleset, ui-customizer, qr-distribution, teaching-module, apk-builder, api-adapter, guided-workflow, executable-extension.
+Whole pack: under 250 KB. Rejected if it contains "<script", "javascript:", or anything matching on-handlers like onclick followed by an equals sign. Avoid the equals sign in text to be safe.
+teaching-module data: title (max 100, required), subtitle (max 220); lessons 1 to 12, each with title (max 100), objective (max 300), whyItMatters (max 400), steps 1 to 8 (each max 300); optional practicePrompts up to 16, each with question, correct, 1 to 4 distractors, explanation; optional learningConcepts up to 24, each with term and def (the app's own samples also use subject and level). Lessons may also carry "tab" and "pitfall" fields; we added pitfall and left tab out.
+api-adapter is NOT a way to add market data: providerKey must be one of sec_edgar, courtlistener, opencorporates.
+Material with more content than these limits must be made as many modules (one per subject) or ingested through FORAGER, manual paste, or URL ingest.
+Transcript upload is for checking recordings, not for storing books.
+
+=====================================================================
+6. FREE TEACHING MATERIAL (check each licence page before loading)
+=====================================================================
+Licence meaning: public domain and CC BY = fine with credit. CC BY-SA = fine but share under the same terms. NC (non-commercial) = only if the app is never sold. "All rights reserved" = do not copy. For each item keep a note of source name, link and licence.
+School: OpenStax (CC BY), Siyavula (maths and science, South African curriculum; check each book), CK-12, Wikibooks and Wikipedia (CC BY-SA), OER Commons.
+Plays, books, scripts: Project Gutenberg, Wikisource, Standard Ebooks, Internet Archive (filter public domain), Blender open movies (CC BY). IMSDb and Script Slug: read only, scripts are still copyrighted.
+University: OpenStax, LibreTexts, Open Textbook Library, OpenLearn, MIT OpenCourseWare (NC, so not for a sold app).
+Research: arXiv, PubMed Central, DOAJ, CORE, OpenAlex, Semantic Scholar, Crossref, Zenodo, OSF; theses via NDLTD, OATD and university repositories. Free to read is not always free to copy: only items marked CC BY or similar may be loaded as text; for the rest keep the link and title.
+Machine learning: Dive into Deep Learning (CC BY-SA), Hugging Face Course, scikit-learn guide, Wikipedia, arXiv cs.LG. Free-to-read but NOT safe to copy: Mathematics for Machine Learning, Introduction to Statistical Learning, Nielsen's book (non-commercial).
+Do not use shadow libraries such as Sci-Hub.
+Parts of the app and what each needs to learn (summary): evidence grading (source checking, bias, logic); narrative and omissions (media literacy, framing); FORAGER (search and source quality); Audio (checking spoken claims); Andre (school to university subjects plus simple explaining); Assistant (what each tab does, write this as a lesson from the app's own help text); Safety gate (the rules in 3.1); Weather, Environment and Global Intel (NOAA, USGS, NASA education pages); Picture Finder (Creative Commons and Wikimedia licensing); Trading (free investor-education pages from regulators); Group chat (child online safety guides); safety gate first, then Andre, then evidence grading.
+
+=====================================================================
+7. TRADING SECTION
+=====================================================================
+What it is: SIMULATION ONLY (pretend money). The app says live brokerage stays disabled. Keep it that way. Nothing here is financial advice and Claude is not a financial advisor.
+Screens: Trading Intel (describes the market from bars: ATR, volatility percent, momentum, equilibrium price, range position, premium or discount zone, bias), Strategy Lab (backtest with spread and slippage costs, in-sample versus out-of-sample split default 0.7, walk-forward windows, random what-if runs for drawdown risk, metrics: win rate, expectancy in R, profit factor, max drawdown, recovery factor, net return, costs), Trading Desk (pretend positions with entry, stop-loss, take-profit).
+The built-in backtest is a SIMPLE breakout rule: a close above the previous high (or below the previous low) counts as a signal, a win if the next close continues. Config includes riskPerTradePct, rewardToRiskTarget, spreadBps, slippageBps.
+Risk rules built in: maximum total exposure, maxRiskPerTradePct, emergencyShutdown, no doubling up after losses (forbid loss-recovery sizing), warning when reward is less than about 1.2 times risk.
+Data in: the app text says direct browser requests to Yahoo Finance are blocked by CORS. You import an OHLCV CSV (or paste CSV bars) in the Trading and Strategy Lab area, after typing an instrument name and a timeframe.
+CSV format (verified in the parser): timestamp,open,high,low,close,volume. One bar per line. A header line is skipped if the second column is not a number. Separators accepted: comma, tab, semicolon. Time is a free text label. At least 5 rows for market structure, at least 10 for a backtest, 40 or more recommended.
+
+Files made in the conversation:
+- trading-basics-teaching-module.json: a valid teaching-module pack (12 lessons, 14 questions, 24 concepts), "Trading Basics in Simple Words". Passes the validator rules above, but was NOT tried inside the app. Owner meant "inside the app" for learning, so this is the route used.
+- practice-prices-trending.csv, practice-prices-choppy.csv, practice-prices-wild.csv: 200 days each of MADE-UP prices. The owner then said they do NOT want fake data (no caricatures). Do not use these as if real. Keep only as a quick import test if at all, and say so.
+
+Owner's current wish: connect to REAL market data (still no real-money trading). Not yet done. Nobody has verified browser access (CORS) for any source below, and prices from free tiers are often delayed or end-of-day. Findings from web searches this week:
+- Binance public market data: no API key; Binance documents a market-data-only host data-api.binance.vision (klines, tickers, trades). One third-party report says the main host api.binance.com refuses US IPs (HTTP 451). A browser demo using Binance public data reports CORS can block the REST call in some deployments and falls back to live-only WebSocket streams (data-stream.binance.vision).
+- Twelve Data: free plan 800 requests per day, 8 credits per minute.
+- Finnhub: free 60 calls per minute, real-time US data on the free tier.
+- Alpha Vantage: free 25 requests per day; free daily series limited to the latest 100 rows; real-time US data is paid. Educational open-source projects can ask for higher limits.
+- Stooq: free historical data but a key is required via a CAPTCHA, daily quota not published.
+- Always check each provider's terms, especially about displaying or redistributing data.
+Two ways forward: (1) no code: download a REAL history file from one of these and import it through the same CSV box (does not auto-update). (2) proper: write a small connector in the original source that calls Binance klines first (no key), later Twelve Data or Finnhub with the owner's own free key, converts the response into the same bar objects the app uses (time, open, high, low, close, volume) and passes them into the existing CSV-import path. Keep API keys on the device and never inside a file that is shared. Test CORS inside the actual APK or browser first.
+
+=====================================================================
+8. OTHER FILES AND DOCUMENTS
+=====================================================================
+- "SCAVENGER Big Plan: One-Page Builder Brief": a Claude Doc made earlier in the conversation. It holds the dream, five rooms, build order, locked core, safety and picture rules, Reply Rule v1, rewards, child privacy, chat needs, material and delivery notes. It was NOT updated with later ideas (reading library stages, languages and speaker card with the Status line, audio investigation, Busy Chat Rule, trading). Use this handover as the newer source. The Doc link works only inside the owner's Claude account.
+- trading-basics-teaching-module.json and the three practice CSV files (section 7).
+- This file.
+
+=====================================================================
+9. OPEN QUESTIONS (not answered by the owner yet)
+=====================================================================
+1. Does the owner still have the ORIGINAL PROJECT SOURCE files? (Asked, no answer.)
+2. Is an AI provider already connected in the AI Router, so the chat answers?
+3. Should the trusted-source list include news sites, or only schools, science and encyclopedias?
+4. Who are the first learners: children, teenagers or adults? (Decides how strict the rules are.)
+5. Creative Corner as its own area, or drawing inside the Photo Studio? Can learners ask for pictures themselves or only Andre while teaching? Save generated pictures for offline use?
+6. Is the trading connector wanted for crypto first (Binance, no key) or stocks and currencies (needs the owner's free key)?
+7. Does the owner want the teaching-module JSON tried first, and what happens when they import it? (Owner was told to send exact error text if it fails.)
+8. What should happen after native-speaker corrections beyond the "and so on" list (make lessons, make quiz questions, spot patterns, ask for more examples)? Claude guessed these; the owner agreed only that the process should go on.
+
+=====================================================================
+10. NOT YET WRITTEN
+=====================================================================
+- The safety gate as a teaching or rules file in the app's JSON format.
+- The Reply Rule v1 card, the Wish Star card, the Busy Chat Rule card, the Ask a Speaker card, as import-ready files.
+- Group room design and server.
+- Picture generation connector and Creative Corner.
+- Speech output (reading answers aloud).
+- Live trading data connector.
+- Updating the Big Plan Doc.
+
+=====================================================================
+11. RULES FOR YOU, THE NEXT AI
+=====================================================================
+- Ask about the original source first, then work one layer at a time and test each layer.
+- Do not edit the compiled bundle and call it a real change.
+- Say what you verified and what you guessed. Do not claim features work until tested.
+- Keep the locked core and the evidence rules. AI-made pictures are never evidence.
+- No real-money trading. No financial advice. No fake market data presented as real.
+- Safety, child privacy and copyright come before features. Use only public domain or openly licensed material, and record the source, link and licence.
+- Do not label a person a liar. Talk about claims being supported or not.
+- Keep the owner's words and style in mind (section 0). Explain simply. Offer one next step at a time.
+=====================================================================
+14. SCAVENGER — SELF-DIAGNOSIS, REAL UPGRADES AND APP BUILDING
+=====================================================================
+
+The owner wants SCAVENGER to be able to examine itself, find what is
+missing or not working, and improve itself. This must be real. Do not
+add buttons that only show progress or claim that an upgrade happened
+when nothing was changed.
+
+The aim is for the app to become better over time without breaking the
+parts that already work, losing saved information or changing the
+rules that protect evidence and learners.
+
+---------------------------------------------------------------------
+14.1 SELF-DIAGNOSIS
+---------------------------------------------------------------------
+
+SCAVENGER should have a proper self-check system. It should be able to:
+- Check which modules are present and which ones are working.
+- Check buttons, workflows, storage, imports, exports and connections.
+- Find missing functions, errors, repeated code and broken links
+  between modules.
+- Check whether an AI provider or server is actually connected before
+  saying that an AI feature is available.
+- Check whether a source can really be reached and read before saying
+  that it has been ingested.
+- Separate a confirmed fault from a possible fault or an improvement
+  idea.
+- Keep a dated record of each check, what was tested and the result.
+
+The report must use simple statuses: Working, Failed, Needs checking,
+Not connected, Not built and Improvement suggested. Do not use
+"Working" just because a button was pressed or a request was started.
+
+---------------------------------------------------------------------
+14.2 UPGRADE FACTORY — REAL JSON FILES
+---------------------------------------------------------------------
+
+ADRE should be able to turn a diagnosed need into an actual upgrade
+package that can be downloaded, saved and imported into SCAVENGER.
+
+It must not only choose from a few packages that were written in
+advance. It should be able to prepare a new package from a clear
+upgrade plan, using the app's supported package format.
+
+Each package must include:
+- A unique package ID and version.
+- The name and purpose of the upgrade.
+- The problem it is meant to fix or the ability it adds.
+- The module and app versions it supports.
+- The exact settings, templates, rules or data it changes.
+- Any dependencies or permissions it needs.
+- A list of files or records it will affect.
+- A validation result and test plan.
+- A way to identify the package later and remove or roll it back.
+
+The package must be valid JSON, not JSON-looking text. It must pass
+the app's real validator before it is offered as ready to install.
+The app must show the user what the package will change before
+installation. Keep a copy of the original settings and records.
+
+JSON upgrades are for changes the app can safely express as data,
+settings, templates, connectors, lessons or other supported modules.
+Do not pretend that a JSON file can rewrite any part of the app's
+source code when the package system does not support that operation.
+
+---------------------------------------------------------------------
+14.3 WHEN JSON IS NOT ENOUGH
+---------------------------------------------------------------------
+
+Some changes need real HTML, JavaScript or project-source changes.
+When that happens, ADRE must say so and prepare a separate code-change
+plan. It must identify:
+- The file or source module that needs changing.
+- What is wrong or missing.
+- What needs to be added, changed or removed.
+- What other parts could be affected.
+- How the change will be tested.
+- How to return to the previous version if it fails.
+
+The system must know the difference between an upgrade package and a
+new application build. Do not hide source-code changes inside a JSON
+package or call a configuration change a code upgrade.
+
+The proper original project source should be used for source-level
+work. If only a compiled or minified HTML bundle is available, explain
+the limitation. Do not claim that editing the bundle is the same as
+updating the original project. If a safe change cannot be made from
+the files available, stop and say what source is missing.
+
+---------------------------------------------------------------------
+14.4 TEST BEFORE INSTALLING
+---------------------------------------------------------------------
+
+Every upgrade must be checked before it is installed.
+
+The checks should include:
+1. Does the package or code change pass its format and safety checks?
+2. Is it compatible with this app version?
+3. Does it conflict with an installed package or existing module?
+4. Does it ask for permissions it does not need?
+5. Does the affected feature work after the change?
+6. Do the important existing features still work?
+7. Is the user's saved information still there?
+
+A failed test must stop the installation. Show the error in simple
+words and keep the previous working version. Do not hide a failed
+test or quietly install a partly working upgrade.
+
+Keep a version history. The owner must be able to see what changed,
+when it changed, which package or build made the change, and whether
+it passed its tests. Provide a rollback path that restores the previous
+working state without deleting investigations or documents.
+
+---------------------------------------------------------------------
+14.5 CONTINUOUS IMPROVEMENT
+---------------------------------------------------------------------
+
+SCAVENGER should be able to run its self-check on a schedule and when
+asked. It may collect improvement ideas while it works, but it must
+not make every suggested change automatically.
+
+Separate changes into three groups:
+- Safe data changes: may be installed automatically only when they
+  pass validation, compatibility checks and tests, and can be rolled
+  back.
+- Changes that affect how a module works: prepare the upgrade and show
+  what will change before installing it.
+- Source-code, security, storage, evidence-core or Android-build
+  changes: prepare the work and require a clear approval before it is
+  applied or released.
+
+The app may learn from errors and test results, but it must not rewrite
+its own safety rules, evidence standards, privacy protections or the
+locked epistemic core. Those rules remain protected and versioned.
+New ideas can be suggested as a new version for review; they must not
+silently replace the existing rules.
+
+Self-improvement must not mean secretly grading the owner or learner,
+collecting unnecessary personal information, or sending private
+records to an outside service. Keep private information on the device
+where possible. Make any external AI or server connection clear.
+
+---------------------------------------------------------------------
+14.6 REAL ANDROID BUILDING
+---------------------------------------------------------------------
+
+The APK Builder must create a real Android application package, not
+only download an HTML file and an AndroidManifest.xml file.
+
+A real build needs an Android build environment. This may be a local
+build setup or a connected build service. The app must check that the
+build service is available before offering compilation.
+
+The build process should:
+- Use the correct app source and package name.
+- Apply the app name, version, icon and required permissions.
+- Build the Android package using a real Android toolchain.
+- Report build errors instead of showing a success message.
+- Sign the APK using a proper signing process.
+- Provide the finished APK and its version details.
+- Keep signing keys private and out of shared HTML, JSON packages
+  and public downloads.
+- Allow the owner to install and test the new build before replacing
+  the previous version.
+
+Downloading a standalone HTML file or manifest is useful for export,
+but it is NOT an APK. A response from a missing or untested server
+route is not proof that compilation works.
+
+Keep the build path as low-cost as possible. Paid services must not be
+mandatory defaults. If a free build option has limits, explain them.
+
+---------------------------------------------------------------------
+14.7 KEEP THE APP'S DATA AND IDENTITY SAFE
+---------------------------------------------------------------------
+
+An upgrade must not wipe or replace investigations, documents,
+source records, learning material, settings, profiles or other saved
+information unless the owner clearly chooses that action.
+
+Before a major upgrade, make a recoverable backup. Check that the
+backup can be read before relying on it. Keep the existing app's
+modules and design connected; do not replace the whole app with an
+unrelated demonstration or prototype.
+
+Keep the boundaries between the systems:
+- ADRE: diagnosis, learning, conversation and upgrade planning.
+- SCAV: evidence, sources and investigation rules.
+- FORAGER: permitted source discovery and ingestion.
+- PANOPTIC: decisions, timelines and outcomes.
+- WIT: checking claims in speech and other material.
+- ASCENT: routing and coordination across the app.
+
+An upgrade to one system must not silently change the job or rules of
+another system.
+
+---------------------------------------------------------------------
+14.8 BUILD IN STAGES AND PROVE EACH STAGE
+---------------------------------------------------------------------
+
+Build this in stages. Do not try to switch on the whole system at once.
+
+Stage 1: Check and repair the existing JSON package generator,
+validator, download and import process.
+Stage 2: Build the self-diagnosis report and test it against real
+features in the app.
+Stage 3: Build ADRE's ability to prepare new JSON upgrades from
+identified needs, then test those packages by importing them.
+Stage 4: Add compatibility checks, backups, version history and
+rollback.
+Stage 5: Add the source-code change workflow using the original
+project source.
+Stage 6: Connect a real Android build environment and test the APK
+from beginning to end.
+Stage 7: Add scheduled self-checks and carefully controlled ongoing
+improvement.
+
+For every stage, provide the working file or package, the changes
+made, the tests performed, the test results and anything that still
+needs a connection or user action. Do not move to the next stage by
+pretending the previous one passed.
+
+---------------------------------------------------------------------
+14.9 CURRENT HTML INSPECTION — 18 DECEMBER 2026
+---------------------------------------------------------------------
+
+The owner supplied a large single-file HTML application named
+index (12).html, approximately 4.8 MB. Static code inspection found:
+- JSON download and import code already exists.
+- The app has a package validator and supports several declarative
+  package types.
+- The local evolution fallback can create a predefined teaching
+  module package. That fallback records that AI was not used.
+- The local self-upgrade fallback prepares predefined packages. It
+  does not demonstrate AI-generated source-code changes.
+- The APK compile button calls a server route named
+  /api/apk/compile. The HTML file by itself does not contain an
+  Android compiler. The route and a complete APK build have not been
+  verified in the owner's actual deployment.
+
+These findings came from reading the file's code. The app was not
+run in a live browser or tested as an installed APK during that
+inspection. Treat these as code-inspection findings, not proof that
+the features work in practice.
+
+The next AI must test the existing functions before replacing them.
+Keep what works. Repair what is broken. Add what is missing. Do not
+build a second, disconnected upgrade system beside the one already
+in the app unless there is a clear technical reason.
+
+=====================================================================
+15. FINAL RULE FOR THIS PART OF THE PROJECT
+=====================================================================
+
+I want SCAVENGER to be able to improve itself, but I do not want it
+to pretend, guess or break what is already working.
+
+It must be able to show me what it found, what it wants to change,
+why the change is needed, what it actually changed and whether the
+change passed its tests. If it cannot do something with the files,
+services or permissions available, it must say so and explain what
+is missing.
+
+The goal is not an app that only talks about upgrading itself. The
+goal is an app that can produce real upgrades, install the ones it
+supports, build a new version when source changes are needed, and
+prove what worked.

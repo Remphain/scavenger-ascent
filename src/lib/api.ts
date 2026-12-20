@@ -41,6 +41,16 @@ import type {
   TimelineEvent,
   ToneProfile,
 } from '../types/investigation.ts';
+import type {
+  ChatImageAttachment,
+  GeneratedImageKind,
+  ImageAdapterKind,
+  ImageProviderAdapterStatus,
+  ImageRouterPolicy,
+  ImageServiceSnapshot,
+  ImageSourceContext,
+  MediaAsset,
+} from '../types/media.ts';
 import {
   buildCrossDomainBriefing,
   computeCrossDomainLinks,
@@ -50,6 +60,8 @@ import {
   fetchXdUsgsQuakes,
   getRuntimeMode,
   isSingleFileBuild,
+  probeRuntimeMode,
+  subscribeRuntimeMode,
   mergeCrossDomainArchive,
   runCrossDomainSelfTests,
   runXdMonteCarloBaseline,
@@ -57,6 +69,8 @@ import {
   shouldUseStandaloneRuntime,
   standaloneAdreConvoAction,
   standaloneAdreGlossaryAction,
+  standaloneAdreLearnedExpressionAction,
+  standaloneAnalyzeAdreScriptLanguage,
   standaloneClearAdreAlerts,
   standaloneAnalyzeCorpus,
   standaloneClosePosition,
@@ -105,6 +119,8 @@ import {
   standaloneUpdateAdrePrefs,
   standaloneUpdateAscentPermissions,
   standaloneUpdateEvolutionConfig,
+  standaloneFetchImageServiceStatus,
+  standaloneListMediaAssets,
   standaloneUpdateTask,
   standaloneVerifiedSaveCase,
   withBackendOrStandalone,
@@ -112,7 +128,7 @@ import {
 import { computePubKey, uid } from './scav.ts';
 
 export type { AdreWorkspaceClientState };
-export { getRuntimeMode, isSingleFileBuild, shouldUseStandaloneRuntime };
+export { getRuntimeMode, isSingleFileBuild, probeRuntimeMode, shouldUseStandaloneRuntime, subscribeRuntimeMode };
 
 async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, {
@@ -125,7 +141,15 @@ async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Pr
   if (!ct.includes('application/json')) {
     throw new Error(`Unexpected response from ${url} (HTTP ${res.status})`);
   }
-  const data = await res.json().catch(() => ({}));
+  let data: any;
+  try {
+    data = await res.json();
+  } catch {
+    if (!res.ok) {
+      throw new Error(`Request failed (${res.status})`);
+    }
+    throw new Error(`Malformed or incomplete JSON response from ${url}`);
+  }
   if (!res.ok) {
     throw new Error(data?.error || `Request failed (${res.status})`);
   }
@@ -138,7 +162,15 @@ async function getJson<T>(url: string): Promise<T> {
   if (!ct.includes('application/json')) {
     throw new Error(`Unexpected response from ${url} (HTTP ${res.status})`);
   }
-  const data = await res.json().catch(() => ({}));
+  let data: any;
+  try {
+    data = await res.json();
+  } catch {
+    if (!res.ok) {
+      throw new Error(`Request failed (${res.status})`);
+    }
+    throw new Error(`Malformed or incomplete JSON response from ${url}`);
+  }
   if (!res.ok) {
     throw new Error(data?.error || `Request failed (${res.status})`);
   }
@@ -1222,11 +1254,23 @@ export async function createAscentBackupSnapshotApi(): Promise<{
 // Assistant API
 export async function sendAscentAssistantMessageApi(
   prompt: string,
-  activeCase?: InvestigationCase | null
+  activeCase?: InvestigationCase | null,
+  options?: {
+    referenceAssetId?: string;
+    referenceAuthorized?: boolean;
+    preferredAdapterId?: string;
+  }
 ): Promise<{ message: AscentAssistantMessage; state: AscentEcosystemState }> {
   return withBackendOrStandalone(
-    () => postJson('/api/ascent/assistant/message', { prompt, activeCase }),
-    () => standaloneSendAssistantMessage(prompt, activeCase)
+    () =>
+      postJson('/api/ascent/assistant/message', {
+        prompt,
+        activeCase,
+        referenceAssetId: options?.referenceAssetId,
+        referenceAuthorized: options?.referenceAuthorized,
+        preferredAdapterId: options?.preferredAdapterId,
+      }),
+    () => standaloneSendAssistantMessage(prompt, activeCase, options)
   );
 }
 
@@ -1615,8 +1659,22 @@ export async function runAdreChatApi(params: {
   convoId?: string;
   message: string;
   personality?: AdreWorkspaceClientState['prefs']['personality'];
+  studioMode?: AdreWorkspaceClientState['prefs']['studioMode'];
+  adaptationIntensity?: number;
+  activeProfileSummary?: string;
+  languageContextSummary?: string;
+  matchedReferences?: Array<{ sourceName: string; snippet: string }>;
+  selectedScripts?: string[];
+  crossReferences?: string[];
+  respondInKind?: boolean;
   sendDocs?: boolean;
   docExcerpts?: Array<{ title: string; excerpt: string }>;
+  caseId?: string;
+  caseTitle?: string;
+  caseQuestion?: string;
+  referenceAssetId?: string;
+  referenceAuthorized?: boolean;
+  preferredAdapterId?: string;
 }): Promise<{ reply: any; state: AdreWorkspaceClientState }> {
   return withBackendOrStandalone(
     () => postJson('/api/adre/chat', params),
@@ -1639,10 +1697,43 @@ export async function runAdreTutorApi(params: {
   message?: string;
   level?: string;
   discipline?: string;
+  replyRuleVersion?: 'v1' | 'off';
+  languageContextSummary?: string;
+  matchedReferences?: Array<{ sourceName: string; snippet: string }>;
+  selectedScripts?: string[];
+  crossReferences?: string[];
+  respondInKind?: boolean;
+  sendDocs?: boolean;
+  docExcerpts?: Array<{ title: string; excerpt: string }>;
 }): Promise<{ reply?: any; state: AdreWorkspaceClientState }> {
   return withBackendOrStandalone(
     () => postJson('/api/adre/tutor', params),
     () => standaloneRunAdreTutor(params)
+  );
+}
+
+export async function analyzeAdreScriptLanguageApi(params: {
+  docId: string;
+  title: string;
+  format: string;
+  text: string;
+}): Promise<{ docId: string; notes: NonNullable<import('../types/adre.ts').AdreNarrativeProfile['aiDeepNotes']> }> {
+  return withBackendOrStandalone(
+    () => postJson('/api/adre/learn-script', params),
+    () => standaloneAnalyzeAdreScriptLanguage(params)
+  );
+}
+
+export async function adreLearnedExpressionApi(params: {
+  action: 'add' | 'remove';
+  id?: string;
+  expr?: string;
+  note?: string;
+  source?: string;
+}): Promise<{ state: AdreWorkspaceClientState }> {
+  return withBackendOrStandalone(
+    () => postJson('/api/adre/learned-expressions', params),
+    () => standaloneAdreLearnedExpressionAction(params)
   );
 }
 
@@ -1653,6 +1744,8 @@ export async function adreGlossaryActionApi(params: {
   orig?: string;
   tr?: string;
   conf?: 'low' | 'medium' | 'high';
+  registerTag?: AdreWorkspaceClientState['glossary'][number]['registerTag'];
+  toneLabel?: string;
   verified?: boolean;
   targetLang?: string;
 }): Promise<{ draftTranslation?: string; providerLabel?: string; state: AdreWorkspaceClientState }> {
@@ -1667,6 +1760,264 @@ export async function clearAdreAlertsApi(): Promise<{ state: AdreWorkspaceClient
     () => postJson('/api/adre/alerts/clear', {}),
     () => standaloneClearAdreAlerts()
   );
+}
+
+export type ProxyAdapterId = 'sec_edgar' | 'courtlistener' | 'opencorporates';
+
+export interface ProxyAdapterResultItem {
+  id: string;
+  title: string;
+  url: string;
+  date: string;
+  provider: string;
+  excerpt: string;
+}
+
+export async function fetchAllowlistedAdapterApi(
+  adapter: ProxyAdapterId,
+  query: string
+): Promise<{
+  ok: boolean;
+  adapter: ProxyAdapterId;
+  host: string;
+  query: string;
+  count: number;
+  items: ProxyAdapterResultItem[];
+}> {
+  if (shouldUseStandaloneRuntime()) {
+    throw new Error(
+      `Adapter "${adapter}" is Server mode only because upstream hosts require the same-origin Express proxy. Run "npm start" to enable Full mode.`
+    );
+  }
+  return getJson(`/api/proxy/${encodeURIComponent(adapter)}?q=${encodeURIComponent(query)}`);
+}
+
+export interface BuuCapabilityItem {
+  id: string;
+  name: string;
+  description: string;
+  riskLevel: 'low' | 'medium';
+  addedAt: string;
+  active?: boolean;
+  sourceArtifactId?: string;
+}
+
+export interface BuuUpdaterStatusSnapshot {
+  phase: 'idle' | 'absorbed' | 'digested' | 'sweetened' | 'consumed' | 'rolled_back' | 'rejected';
+  coreVersion: string;
+  coreHash: string;
+  activeVersion: string;
+  capabilities: BuuCapabilityItem[];
+  lastAbsorb: Record<string, unknown> | null;
+  lastDigest: Record<string, unknown> | null;
+  pendingSweet: {
+    artifactId: string;
+    toVersion: string;
+    digestHash: string;
+    signaturePreview: string;
+    signedAt: string;
+    gainedCapabilities: BuuCapabilityItem[];
+  } | null;
+  checkpoints: Array<{
+    id: string;
+    createdAt: string;
+    version: string;
+    capabilityCount: number;
+  }>;
+  ledger: Array<{
+    at: string;
+    phase: string;
+    status: 'ok' | 'blocked' | 'rolled_back';
+    message: string;
+  }>;
+  separateProcessWorker: string;
+  signingKeyPresent: boolean;
+}
+
+function assertServerForUpdater(): void {
+  if (shouldUseStandaloneRuntime()) {
+    throw new Error(
+      'Buu Updater atomic child-process swaps require Full Mode (run "npm start"). Standalone HTML cannot spawn privileged worker processes.'
+    );
+  }
+}
+
+export async function fetchBuuUpdaterStatusApi(): Promise<BuuUpdaterStatusSnapshot> {
+  assertServerForUpdater();
+  const data = await getJson<{ ok: boolean; status: BuuUpdaterStatusSnapshot }>('/api/updater/status');
+  return data.status;
+}
+
+export async function buuAbsorbApi(note?: string): Promise<BuuUpdaterStatusSnapshot> {
+  assertServerForUpdater();
+  const data = await postJson<{ ok: boolean; status: BuuUpdaterStatusSnapshot }>('/api/updater/absorb', { note });
+  return data.status;
+}
+
+export async function buuDigestApi(params?: {
+  capabilityId?: string;
+  capabilityName?: string;
+  capabilityDescription?: string;
+}): Promise<BuuUpdaterStatusSnapshot> {
+  assertServerForUpdater();
+  const data = await postJson<{ ok: boolean; status: BuuUpdaterStatusSnapshot }>('/api/updater/digest', params || {});
+  return data.status;
+}
+
+export async function buuSweetApi(): Promise<BuuUpdaterStatusSnapshot> {
+  assertServerForUpdater();
+  const data = await postJson<{ ok: boolean; status: BuuUpdaterStatusSnapshot }>('/api/updater/sweet', {});
+  return data.status;
+}
+
+export async function buuConsumeApi(): Promise<{
+  ok: boolean;
+  workerResult: Record<string, any>;
+  status: BuuUpdaterStatusSnapshot;
+}> {
+  assertServerForUpdater();
+  return postJson('/api/updater/consume', {});
+}
+
+export async function buuRollbackApi(checkpointId?: string): Promise<BuuUpdaterStatusSnapshot> {
+  assertServerForUpdater();
+  const data = await postJson<{ ok: boolean; status: BuuUpdaterStatusSnapshot }>('/api/updater/rollback', { checkpointId });
+  return data.status;
+}
+
+export async function buuTamperTestApi(): Promise<{
+  rejected: boolean;
+  exitCode: number;
+  workerResult: Record<string, any>;
+  status: BuuUpdaterStatusSnapshot;
+}> {
+  assertServerForUpdater();
+  return postJson('/api/updater/tamper-test', {});
+}
+
+// =========================================================================
+// SHARED CONVERSATIONAL IMAGE GENERATION & MEDIA ASSET LIBRARY API
+// =========================================================================
+
+export async function fetchImageServiceStatusApi(): Promise<ImageServiceSnapshot> {
+  return withBackendOrStandalone(
+    () => getJson('/api/media/status'),
+    () => standaloneFetchImageServiceStatus()
+  );
+}
+
+export async function updateImagePolicyApi(patch: Partial<ImageRouterPolicy>): Promise<ImageServiceSnapshot> {
+  return postJson('/api/media/policy', patch);
+}
+
+export async function updateImageAdapterApi(patch: {
+  id: string;
+  enabled?: boolean;
+  model?: string;
+  priority?: number;
+}): Promise<ImageServiceSnapshot> {
+  return postJson('/api/media/adapter', patch);
+}
+
+export async function registerImageAdapterApi(input: {
+  label: string;
+  kind: ImageAdapterKind;
+  model: string;
+  tier: 'free' | 'paid';
+  envVarName: string;
+  endpointUrl?: string;
+  supportsEdit?: boolean;
+  supportsReferenceImage?: boolean;
+}): Promise<ImageServiceSnapshot> {
+  return postJson('/api/media/adapter', { action: 'register', ...input });
+}
+
+export async function probeImageAdapterApi(adapterId: string): Promise<{
+  ok: boolean;
+  message: string;
+  snapshot: ImageServiceSnapshot;
+}> {
+  return postJson('/api/media/probe', { adapterId });
+}
+
+export async function fetchMediaAssetsApi(caseId?: string): Promise<{ assets: MediaAsset[] }> {
+  const qs = caseId ? `?caseId=${encodeURIComponent(caseId)}` : '';
+  return withBackendOrStandalone(
+    () => getJson(`/api/media/assets${qs}`),
+    () => standaloneListMediaAssets()
+  );
+}
+
+export async function uploadMediaReferenceApi(payload: {
+  name: string;
+  dataUrl: string;
+  caseId?: string;
+  caseTitle?: string;
+  sourceContext: ImageSourceContext;
+  authorized: boolean;
+}): Promise<{ asset: MediaAsset }> {
+  return postJson('/api/media/reference', payload);
+}
+
+export async function generateMediaAssetApi(payload: {
+  prompt: string;
+  kind?: GeneratedImageKind;
+  aspectRatio?: '1:1' | '16:9' | '4:3' | '3:4' | '9:16';
+  sourceContext: ImageSourceContext;
+  caseId?: string;
+  caseTitle?: string;
+  convoId?: string;
+  parentAssetId?: string;
+  referenceAssetId?: string;
+  referenceAuthorized?: boolean;
+  preferredAdapterId?: string;
+  title?: string;
+}): Promise<
+  | { ok: true; asset: MediaAsset; attachment: ChatImageAttachment }
+  | { ok: false; error: string; availabilityDetail: string; adapters: ImageProviderAdapterStatus[] }
+> {
+  const res = await fetch('/api/media/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const ct = res.headers.get('content-type') || '';
+  if (!ct.includes('application/json')) {
+    throw new Error(`Unexpected response from /api/media/generate (HTTP ${res.status})`);
+  }
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 422 && data && typeof data.ok === 'boolean') {
+    return data;
+  }
+  if (!res.ok) {
+    throw new Error(data?.error || `Image generation failed (${res.status})`);
+  }
+  return data;
+}
+
+export async function updateMediaAssetApi(
+  id: string,
+  patch: {
+    savedToStudio?: boolean;
+    savedToProject?: boolean;
+    insertedIntoReport?: boolean;
+    caseId?: string;
+    caseTitle?: string;
+    title?: string;
+    privacyReviewed?: boolean;
+    referenceAuthorized?: boolean;
+  }
+): Promise<{ asset: MediaAsset }> {
+  const res = await fetch(`/api/media/assets/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || `Failed to update media asset (${res.status})`);
+  }
+  return data;
 }
 
 export { buildCrossDomainBriefing };

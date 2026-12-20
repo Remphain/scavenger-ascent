@@ -878,6 +878,7 @@ export interface InvestigationCase {
   ingestionSchedule?: IngestionSchedule;
   witCorrections?: any[];
   pictures?: any[];
+  reportVisuals?: import('./media.ts').ReportVisualEntry[];
   audioSessions?: any[];
   orchestration?: OrchestrationSession | null;
   createdAt?: string;
@@ -912,4 +913,15 @@ export type TabKey =
   | 'picture_finder'
   | 'photo_studio'
   | 'audio'
-  | 'adre';
+  | 'adre'
+  | 'mesh_portal'
+  | 'business_retail'
+  | 'tea_room';
+
+export interface UserProfile {
+  preferredName: string;
+  roleOrCallsign?: string;
+  agencyOrDesk?: string;
+  registeredAt?: string;
+}
+

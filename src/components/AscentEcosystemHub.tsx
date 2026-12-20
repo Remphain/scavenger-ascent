@@ -42,11 +42,17 @@ import { AscentAssistantTab } from './AscentAssistantTab.tsx';
 import { AscentTaskManagerTab } from './AscentTaskManagerTab.tsx';
 import { AscentCrossDomainTab } from './AscentCrossDomainTab.tsx';
 
+import type { StudioHandoffPayload } from './ChatImageAttachmentCard.tsx';
+
 interface Props {
   activeCase: InvestigationCase | null;
   allCases: InvestigationCase[];
+  initialSection?: AscentSectionKey;
+  onSectionChange?: (section: AscentSectionKey) => void;
   onNavigateScavenger: (tab: TabKey) => void;
   onRequestClearActive: () => void;
+  onUpdateCase?: (updater: (c: InvestigationCase) => InvestigationCase) => void;
+  onOpenInPhotoStudio?: (handoff: StudioHandoffPayload) => void;
 }
 
 const SECTION_NAV: Array<{
@@ -74,32 +80,70 @@ const SECTION_NAV: Array<{
 export const AscentEcosystemHub: React.FC<Props> = ({
   activeCase,
   allCases,
+  initialSection,
+  onSectionChange,
   onNavigateScavenger,
   onRequestClearActive,
+  onUpdateCase,
+  onOpenInPhotoStudio,
 }) => {
   const [state, setState] = useState<AscentEcosystemState | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [section, setSection] = useState<AscentSectionKey>('overview');
+  const [section, setSection] = useState<AscentSectionKey>(initialSection || 'overview');
+  const [showModuleGrid, setShowModuleGrid] = useState(false);
+
+  const changeSection = (next: AscentSectionKey) => {
+    setSection(next);
+    onSectionChange?.(next);
+  };
+
+  useEffect(() => {
+    if (initialSection) setSection(initialSection);
+  }, [initialSection]);
   const [alertFilter, setAlertFilter] = useState<'all' | 'critical' | 'high' | 'informational'>('all');
   const [recNote, setRecNote] = useState<Record<string, string>>({});
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
+  const applyState = (next: AscentEcosystemState | undefined | null) => {
+    if (next && typeof next === 'object' && next.permissions && Array.isArray(next.instruments)) {
+      setState(next);
+      setError(null);
+    }
+  };
+
+  const loadAscentWithRetry = async (isMountedCheck?: () => boolean) => {
+    setLoading(true);
+    setError(null);
+    let lastErr: any = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetchAscentStateApi();
+        if (res?.state && typeof res.state === 'object' && res.state.permissions) {
+          if (!isMountedCheck || isMountedCheck()) {
+            setState(res.state);
+            setError(null);
+            setLoading(false);
+          }
+          return;
+        }
+        lastErr = new Error('Server returned an empty ASCENT state payload.');
+      } catch (err: any) {
+        lastErr = err;
+      }
+      if (attempt < 2) {
+        await new Promise((r) => setTimeout(r, 450 * (attempt + 1)));
+      }
+    }
+    if (!isMountedCheck || isMountedCheck()) {
+      setError(lastErr?.message || 'Could not load ASCENT Unified Intelligence Ecosystem.');
+      setLoading(false);
+    }
+  };
+
   useEffect(() => {
     let mounted = true;
-    void fetchAscentStateApi()
-      .then((res) => {
-        if (mounted) {
-          setState(res.state);
-          setLoading(false);
-        }
-      })
-      .catch((err) => {
-        if (mounted) {
-          setError(err?.message || 'Could not load ASCENT Unified Intelligence Ecosystem.');
-          setLoading(false);
-        }
-      });
+    void loadAscentWithRetry(() => mounted);
     return () => {
       mounted = false;
     };
@@ -115,8 +159,15 @@ export const AscentEcosystemHub: React.FC<Props> = ({
 
   if (error || !state) {
     return (
-      <div className="p-6 bg-white dark:bg-[#1E222D] border border-red-300 dark:border-red-800 rounded-xl text-xs text-red-700 dark:text-red-300">
-        {error || 'ASCENT state unavailable.'}
+      <div className="p-6 bg-white dark:bg-[#1E222D] border border-red-300 dark:border-red-800 rounded-xl text-xs text-red-700 dark:text-red-300 flex flex-wrap items-center justify-between gap-3">
+        <span>{error || 'ASCENT state unavailable.'}</span>
+        <button
+          type="button"
+          onClick={() => void loadAscentWithRetry()}
+          className="px-3 py-1.5 rounded-lg bg-red-600 text-white font-semibold hover:bg-red-700 transition-colors"
+        >
+          Retry Loading
+        </button>
       </div>
     );
   }
@@ -133,12 +184,12 @@ export const AscentEcosystemHub: React.FC<Props> = ({
     if (swap < 0 || swap >= order.length) return;
     [order[idx], order[swap]] = [order[swap], order[idx]];
     const res = await updateAscentPermissionsApi({ overviewPanelOrder: order });
-    setState(res.state);
+    applyState(res.state);
   };
 
   const handleAckAlert = async (id: string) => {
     const res = await acknowledgeAscentAlertApi(id);
-    setState(res.state);
+    applyState(res.state);
   };
 
   const handleDecideRecommendation = async (
@@ -146,13 +197,13 @@ export const AscentEcosystemHub: React.FC<Props> = ({
     decision: 'approved' | 'rejected' | 'deferred' | 'needs_research'
   ) => {
     const res = await decideAscentRecommendationApi(id, decision, recNote[id]);
-    setState(res.state);
+    applyState(res.state);
     setActionMsg(`Recorded "${decision}" decision with rollback snapshot preserved.`);
   };
 
   const handleBackupSnapshot = async () => {
     const res = await createAscentBackupSnapshotApi();
-    setState(res.state);
+    applyState(res.state);
     setActionMsg(`Verified ASCENT ecosystem backup snapshot created (${new Date(res.savedAt).toLocaleTimeString()}).`);
   };
 
@@ -176,8 +227,8 @@ export const AscentEcosystemHub: React.FC<Props> = ({
             {unreadNotificationCount > 0 && (
               <button
                 type="button"
-                onClick={() => setSection('task_manager')}
-                className="px-2.5 py-1 rounded-md border border-cyan-800 bg-cyan-950/70 text-cyan-300 font-semibold flex items-center gap-1.5"
+                onClick={() => changeSection('task_manager')}
+                className="px-2.5 py-1 rounded-md border border-cyan-800 bg-cyan-950/70 text-cyan-300 font-semibold flex items-center gap-1.5 min-h-[36px]"
               >
                 <Bell className="w-3.5 h-3.5 text-cyan-400" />
                 {unreadNotificationCount} unread
@@ -185,43 +236,65 @@ export const AscentEcosystemHub: React.FC<Props> = ({
             )}
             <button
               type="button"
-              onClick={() => setSection('alerts')}
-              className="px-2.5 py-1 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] hover:border-[#2962FF]"
+              onClick={() => changeSection('alerts')}
+              className="px-2.5 py-1 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] hover:border-[#2962FF] min-h-[36px]"
             >
               Alerts: {unackCount} open
             </button>
             <button
               type="button"
-              onClick={() => setSection('recommendations')}
-              className="px-2.5 py-1 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] hover:border-[#2962FF]"
+              onClick={() => changeSection('recommendations')}
+              className="px-2.5 py-1 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] hover:border-[#2962FF] min-h-[36px]"
             >
               Queue: {pendingRecCount} pending
             </button>
           </div>
         </div>
 
-        {/* 12-Section Navigation Grid */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-1.5">
-          {SECTION_NAV.map((item) => {
-            const Icon = item.icon;
-            const active = section === item.key;
-            return (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => setSection(item.key)}
-                className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium border text-left transition-colors ${
-                  active
-                    ? 'bg-[#2962FF] text-white border-[#2962FF]'
-                    : 'border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-300 hover:border-[#2962FF]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5 shrink-0" />
-                <span className="truncate">{item.label}</span>
-              </button>
-            );
-          })}
+        {/* Active Module Bar + Collapsible 15-Module Switcher (Left Nav also lists primary ASCENT modules) */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#E2E8F0] dark:border-[#2A2E39]">
+          <div className="flex items-center gap-2 text-xs">
+            <span className="text-slate-500 dark:text-slate-400">Active module:</span>
+            <span className="font-semibold text-slate-900 dark:text-white">
+              {SECTION_NAV.find((item) => item.key === section)?.label || section}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowModuleGrid((v) => !v)}
+            aria-expanded={showModuleGrid}
+            className="px-3 py-1.5 rounded-lg text-xs font-medium border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:border-[#2962FF] min-h-[36px]"
+          >
+            {showModuleGrid ? 'Hide Module Grid' : 'Switch ASCENT Module (15)'}
+          </button>
         </div>
+
+        {showModuleGrid && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-1.5">
+            {SECTION_NAV.map((item) => {
+              const Icon = item.icon;
+              const active = section === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => {
+                    changeSection(item.key);
+                    setShowModuleGrid(false);
+                  }}
+                  className={`flex items-center gap-1.5 px-2.5 py-2 rounded-lg text-xs font-medium border text-left transition-colors min-h-[40px] ${
+                    active
+                      ? 'bg-[#2962FF] text-white border-[#2962FF]'
+                      : 'border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-300 hover:border-[#2962FF]'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{item.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {actionMsg && (
@@ -266,7 +339,7 @@ export const AscentEcosystemHub: React.FC<Props> = ({
               </div>
 
               {panelId === 'ecosystem_architecture' && (
-                <EcosystemArchitectureDiagram onSelectSection={setSection} />
+                <EcosystemArchitectureDiagram onSelectSection={changeSection} />
               )}
 
               {panelId === 'active_alerts' && (
@@ -293,7 +366,7 @@ export const AscentEcosystemHub: React.FC<Props> = ({
                       </div>
                       <button
                         type="button"
-                        onClick={() => setSection('alerts')}
+                        onClick={() => changeSection('alerts')}
                         className="text-[#2962FF] font-semibold hover:underline"
                       >
                         Inspect Alert
@@ -317,7 +390,7 @@ export const AscentEcosystemHub: React.FC<Props> = ({
                       <button
                         key={inst.symbol}
                         type="button"
-                        onClick={() => setSection('trading')}
+                        onClick={() => changeSection('trading')}
                         className="p-3 text-left rounded-lg border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722] hover:border-[#2962FF]"
                       >
                         <div className="font-semibold text-slate-900 dark:text-white">{inst.symbol}</div>
@@ -342,7 +415,7 @@ export const AscentEcosystemHub: React.FC<Props> = ({
                         {Object.keys(state.weatherByLocation).length} synced with Open-Meteo Forecast &amp; AQI
                       </div>
                     </div>
-                    <button type="button" onClick={() => setSection('weather')} className="text-[#2962FF] font-semibold hover:underline">
+                    <button type="button" onClick={() => changeSection('weather')} className="text-[#2962FF] font-semibold hover:underline">
                       Open Weather -&gt;
                     </button>
                   </div>
@@ -353,7 +426,7 @@ export const AscentEcosystemHub: React.FC<Props> = ({
                       </div>
                       <div className="text-slate-500">USGS Earthquakes · NASA EONET · GDACS RSS</div>
                     </div>
-                    <button type="button" onClick={() => setSection('environmental')} className="text-[#2962FF] font-semibold hover:underline">
+                    <button type="button" onClick={() => changeSection('environmental')} className="text-[#2962FF] font-semibold hover:underline">
                       Open Hazard Map -&gt;
                     </button>
                   </div>
@@ -371,7 +444,7 @@ export const AscentEcosystemHub: React.FC<Props> = ({
                       {state.globalAdaptersStatus.find((a) => a.adapter.includes('Guardian'))?.status.replace(/_/g, ' ') || 'checking'}
                     </strong>
                   </div>
-                  <button type="button" onClick={() => setSection('global_monitor')} className="text-[#2962FF] font-semibold hover:underline">
+                  <button type="button" onClick={() => changeSection('global_monitor')} className="text-[#2962FF] font-semibold hover:underline">
                     Open Global Monitor &amp; Specialists -&gt;
                   </button>
                 </div>
@@ -382,7 +455,7 @@ export const AscentEcosystemHub: React.FC<Props> = ({
                   <span className="text-slate-600 dark:text-slate-300">
                     {pendingRecCount} pending upgrade/capability recommendations awaiting user decision; {state.adaptiveHistory.length} adaptive strategy reviews logged.
                   </span>
-                  <button type="button" onClick={() => setSection('recommendations')} className="text-[#2962FF] font-semibold hover:underline">
+                  <button type="button" onClick={() => changeSection('recommendations')} className="text-[#2962FF] font-semibold hover:underline">
                     Review Recommendations -&gt;
                   </button>
                 </div>
@@ -434,8 +507,10 @@ export const AscentEcosystemHub: React.FC<Props> = ({
         <AscentAssistantTab
           state={state}
           activeCase={activeCase}
-          onStateUpdate={setState}
+          onStateUpdate={applyState}
           onNavigateSection={setSection}
+          onUpdateCase={onUpdateCase}
+          onOpenInPhotoStudio={onOpenInPhotoStudio}
         />
       )}
 
@@ -444,7 +519,7 @@ export const AscentEcosystemHub: React.FC<Props> = ({
         <AscentTaskManagerTab
           state={state}
           activeCase={activeCase}
-          onStateUpdate={setState}
+          onStateUpdate={applyState}
           onNavigateSection={setSection}
         />
       )}
@@ -454,14 +529,14 @@ export const AscentEcosystemHub: React.FC<Props> = ({
         <AscentTradingSuite
           state={state}
           activeSection={section}
-          onStateChange={setState}
+          onStateChange={applyState}
           onNavigateSection={setSection}
         />
       )}
 
       {/* SECTIONS 5 & 7: WEATHER & ENVIRONMENTAL */}
       {(section === 'weather' || section === 'environmental') && (
-        <AscentWeatherEnv state={state} activeSection={section} onStateChange={setState} />
+        <AscentWeatherEnv state={state} activeSection={section} onStateChange={applyState} />
       )}
 
       {/* SECTION 6: GLOBAL INTELLIGENCE */}
@@ -470,7 +545,7 @@ export const AscentEcosystemHub: React.FC<Props> = ({
           state={state}
           activeCaseId={activeCase?.id}
           activeCaseQuestion={activeCase?.question}
-          onStateChange={setState}
+          onStateChange={applyState}
         />
       )}
 
@@ -575,7 +650,7 @@ export const AscentEcosystemHub: React.FC<Props> = ({
 
       {/* SECTION 11: CROSS-DOMAIN INTELLIGENCE ENGINE */}
       {section === 'cross_domain' && (
-        <AscentCrossDomainTab state={state} onStateChange={setState} />
+        <AscentCrossDomainTab state={state} onStateChange={applyState} />
       )}
 
       {/* SECTION 12: RESEARCH WORKSPACE BRIDGE */}
@@ -785,7 +860,7 @@ export const AscentEcosystemHub: React.FC<Props> = ({
                     checked={checked}
                     onChange={async (e) => {
                       const res = await updateAscentPermissionsApi({ [perm.key]: e.target.checked });
-                      setState(res.state);
+                      applyState(res.state);
                     }}
                   />
                 </label>

@@ -2,36 +2,17 @@ import React, { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'rea
 import {
   AlertCircle,
   Archive,
-  BookOpen,
-  CalendarClock,
-  Camera,
-  ChevronRight,
   Command,
   Compass,
-  FileSearch,
-  FileText,
-  Globe,
-  GraduationCap,
-  Image,
-  Layers,
-  LayoutGrid,
   Menu,
-  Mic,
   Moon,
-  PanelLeftClose,
-  PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
-  QrCode,
-  Scale,
   Search,
-  Shield,
-  Smartphone,
-  Sparkles,
+  Share2,
   Sun,
+  User,
   UserCheck,
-  Wand2,
-  Wrench,
   X,
 } from 'lucide-react';
 import type {
@@ -50,6 +31,7 @@ import type {
   SqueezeTrace,
   TabKey,
   TimelineEvent,
+  UserProfile,
 } from './types/investigation.ts';
 import {
   computeGrade,
@@ -74,12 +56,15 @@ import {
   fetchAiRouterStatus,
   fetchWorkspaceStateApi,
   generateReportApi,
+  getRuntimeMode,
   ingestUrlApi,
   mapGlobalInterestsApi,
+  probeRuntimeMode,
   removeCaseFromVault,
   runAutomatedIngestionApi,
   runStatisticalNlpApi,
   setWorkspaceActiveCaseApi,
+  subscribeRuntimeMode,
   syncCaseToVault,
   verifiedSaveCaseApi,
 } from './lib/api.ts';
@@ -97,13 +82,25 @@ import { OverviewTab } from './components/OverviewTab.tsx';
 import { ArchiveTab } from './components/ArchiveTab.tsx';
 import { CleanSlateWorkspace } from './components/CleanSlateWorkspace.tsx';
 import { ClearInvestigationModal } from './components/ClearInvestigationModal.tsx';
+import type { AscentSectionKey } from './types/ascent.ts';
+import { QuickFindModal } from './components/QuickFindModal.tsx';
+import { InteractiveGuideWidget } from './components/InteractiveGuideWidget.tsx';
+import { LeftNavigation } from './components/LeftNavigation.tsx';
+import { AiRouterPanel } from './components/AiRouterPanel.tsx';
+import {
+  findActiveSectionAndItem,
+  LEFT_NAV_SECTIONS,
+  type AdreSubTabKey,
+  type LeftNavDestination,
+  type UpgradeSubTabKey,
+} from './lib/navigation.ts';
+import { initLightbox } from './lib/lightbox.ts';
 import { SourcesTab } from './components/SourcesTab.tsx';
 import { NarrativeOmissionTab } from './components/NarrativeOmissionTab.tsx';
 import { EvidenceTab } from './components/EvidenceTab.tsx';
 import { ChronologySqueezeTab } from './components/ChronologySqueezeTab.tsx';
 import { ReportTab } from './components/ReportTab.tsx';
 import { AuditSchemaTab } from './components/AuditSchemaTab.tsx';
-import { ApkExportTab } from './components/ApkExportTab.tsx';
 import { HtmlToApkBuilderTab } from './components/HtmlToApkBuilderTab.tsx';
 import { CreatorCapabilityBriefingModal } from './components/CreatorCapabilityBriefingModal.tsx';
 import { WitEngineTab } from './components/WitEngineTab.tsx';
@@ -114,13 +111,19 @@ import { AdreWorkspaceTab } from './components/AdreWorkspaceTab.tsx';
 import { FloatingPromptBar } from './components/FloatingPromptBar.tsx';
 import { LiveUpdateIndicator } from './components/LiveUpdateIndicator.tsx';
 import { TutorialBanner } from './components/TutorialBanner.tsx';
-import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton.tsx';
+import { OfflineIndicator } from './components/PWAInstallButton.tsx';
 import { DispersedParticlesBackdrop, ScavengerEntrance } from './components/ScavengerEntrance.tsx';
 import { DEFAULT_INTERFACE_CRESTS, InterfaceCrestCanvas } from './components/InterfaceCrestCanvas.tsx';
 import { UpgradeDiagnosticsTab } from './components/UpgradeDiagnosticsTab.tsx';
 import { QrDistributionTab } from './components/QrDistributionTab.tsx';
+import { ShareModal } from './components/ShareModal.tsx';
+import { UserProfileModal } from './components/UserProfileModal.tsx';
+import { loadUserProfile } from './lib/userProfile.ts';
 import { AscentEcosystemHub } from './components/AscentEcosystemHub.tsx';
-import { PACK_STORAGE_KEY, getInitialOrRepairedPacks, type DeclarativePack } from './lib/declarativePacks.ts';
+import { AscentMeshPortalTab } from './components/AscentMeshPortalTab.tsx';
+import { BusinessRetailIntelligenceTab } from './components/BusinessRetailIntelligenceTab.tsx';
+import { TeaRoomTab } from './components/TeaRoomTab.tsx';
+import { getInitialOrRepairedPacks, type DeclarativePack } from './lib/declarativePacks.ts';
 import {
   recordUserLearningSignal,
   runElapsedGapCatchUp,
@@ -137,50 +140,18 @@ const GlobalInterestsTab = lazy(() =>
 const STORAGE_KEY = 'scav_ledger_workspace_v1';
 const THEME_KEY = 'scav_ledger_theme';
 
-interface NavEntry {
-  key: TabKey;
-  label: string;
-  shortLabel?: string;
-  osTag: string;
-  starter: boolean;
-  icon: React.ComponentType<{ className?: string }>;
-}
-
-const NAV_GROUPS: Array<{ title: string; items: NavEntry[] }> = [
-  {
-    title: 'Operating Systems & Core',
-    items: [
-      { key: 'overview', label: 'Unified Overview', osTag: 'Unified', starter: true, icon: BookOpen },
-      { key: 'ascent_hub', label: 'ASCENT Ecosystem (12 Modules)', shortLabel: 'ASCENT Hub', osTag: 'ASCENT', starter: true, icon: Sparkles },
-      { key: 'archive', label: 'Investigation Archive', shortLabel: 'Archive', osTag: 'Archive', starter: true, icon: Archive },
-      { key: 'sources', label: 'FORAGER · Sources', shortLabel: 'FORAGER', osTag: 'FORAGER', starter: true, icon: FileSearch },
-      { key: 'evidence', label: 'SCAV 10 · Evidence & Graph', shortLabel: 'SCAV 10', osTag: 'SCAV 10', starter: true, icon: Scale },
-      { key: 'chronology', label: 'PANOPTIC · Chronology & Squeeze', shortLabel: 'PANOPTIC', osTag: 'PANOPTIC', starter: true, icon: CalendarClock },
-      { key: 'report', label: 'Unbiased Report', osTag: 'SCAV 10', starter: true, icon: FileText },
-    ],
-  },
-  {
-    title: 'Specialist Intelligence',
-    items: [
-      { key: 'narrative', label: 'Narrative & Omission', osTag: 'ASCENT', starter: false, icon: Layers },
-      { key: 'globe', label: 'Global Interests (3D Globe)', osTag: 'ASCENT', starter: false, icon: Globe },
-      { key: 'wit', label: 'WIT Engine', osTag: 'SCAV 10', starter: false, icon: Wand2 },
-      { key: 'picture_finder', label: 'Picture Finder', osTag: 'ASCENT', starter: false, icon: Camera },
-      { key: 'photo_studio', label: 'Photo Studio', osTag: 'Studio', starter: false, icon: Image },
-      { key: 'audio', label: 'Audio Intelligence', osTag: 'PANOPTIC', starter: false, icon: Mic },
-      { key: 'adre', label: 'ADRE Studio & Forage', osTag: 'ADRE 11', starter: false, icon: GraduationCap },
-    ],
-  },
-  {
-    title: 'Governance & Distribution',
-    items: [
-      { key: 'audit', label: 'Audit & Schema', osTag: 'Governance', starter: false, icon: Shield },
-      { key: 'upgrades', label: 'JSON Upgrades & AI Handoff', osTag: 'Studio', starter: false, icon: Wrench },
-      { key: 'qr_distribution', label: 'Regenerative QR', osTag: 'Distribution', starter: true, icon: QrCode },
-      { key: 'apk', label: 'HTML to APK Builder', shortLabel: 'APK Builder', osTag: 'Distribution', starter: true, icon: Smartphone },
-    ],
-  },
-];
+const QUICK_FIND_NAV_GROUPS = LEFT_NAV_SECTIONS.map((sec) => ({
+  title: sec.label,
+  items: sec.items.map((it) => ({
+    id: it.id,
+    key: it.tab,
+    label: it.label,
+    osTag: sec.label,
+    ascentSection: it.ascentSection,
+    adreSubTab: it.adreSubTab,
+    upgradeSubTab: it.upgradeSubTab,
+  })),
+}));
 
 const OS_SWITCHER: Array<{
   id: OperatingSystemView;
@@ -210,6 +181,7 @@ const OS_SWITCHER: Array<{
       { key: 'report', label: 'Report', starter: true },
       { key: 'narrative', label: 'Narrative & NLP' },
       { key: 'globe', label: '3D Globe' },
+      { key: 'business_retail', label: 'Business & Retail', starter: true },
       { key: 'upgrades', label: 'Upgrade Centre' },
       { key: 'qr_distribution', label: 'QR Distribution', starter: true },
       { key: 'apk', label: 'APK Builder', starter: true },
@@ -245,6 +217,8 @@ const OS_SWITCHER: Array<{
     summary: 'Unified 12-module intelligence ecosystem: Trading & ICT Strategy Lab, Risk, Weather, Hazards, Global Intel & Alerts',
     subTabs: [
       { key: 'ascent_hub', label: 'ASCENT 12-Module Hub', starter: true },
+      { key: 'mesh_portal', label: 'Local Mesh & P2P Portal', starter: true },
+      { key: 'business_retail', label: 'Business & Retail', starter: true },
       { key: 'globe', label: 'Global Interests', starter: true },
       { key: 'narrative', label: 'Narrative & Omission', starter: true },
       { key: 'picture_finder', label: 'Picture Finder', starter: true },
@@ -289,7 +263,6 @@ const OS_SWITCHER: Array<{
 ];
 
 function resolveCanonicalTab(raw: TabKey): TabKey {
-  if (raw === 'ai_engine') return 'overview';
   if (raw === 'graph') return 'evidence';
   if (raw === 'map') return 'globe';
   if (raw === 'framework') return 'report';
@@ -324,14 +297,73 @@ export default function App() {
   const [cases, setCases] = useState<InvestigationCase[]>(initial.current.cases);
   const [activeId, setActiveId] = useState<string | null>(initial.current.activeId);
   const [tab, setTab] = useState<TabKey>('overview');
+  const [visitedTabs, setVisitedTabs] = useState<Set<TabKey>>(() => new Set(['overview']));
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const [jumpOpen, setJumpOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [guideProgress, setGuideProgress] = useState<string | null>(null);
   const [prefs, setPrefs] = useState<WorkspacePreferences>(() => loadWorkspacePrefs());
   const [clearModalOpen, setClearModalOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
-  const [commandQuery, setCommandQuery] = useState('');
+  const [shareModalOpen, setShareModalOpen] = useState(false);
+  const [userProfile, setUserProfile] = useState<UserProfile>(() => loadUserProfile());
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+  const [runtimeMode, setRuntimeMode] = useState<'server' | 'standalone'>(() => getRuntimeMode());
+  const [isProbingMode, setIsProbingMode] = useState(false);
+  const [upgradeFocusSubTab, setUpgradeFocusSubTab] = useState<UpgradeSubTabKey | undefined>(
+    undefined
+  );
+  const [ascentFocusSection, setAscentFocusSection] = useState<AscentSectionKey | undefined>(
+    undefined
+  );
+  const [adreSubTab, setAdreSubTab] = useState<AdreSubTabKey>('studio');
   const [isArchivingClear, setIsArchivingClear] = useState(false);
   const [clearArchiveError, setClearArchiveError] = useState<string | null>(null);
   const [lastArchivedTitle, setLastArchivedTitle] = useState<string | null>(null);
+
+  useEffect(() => {
+    const handleProfileChange = (e: any) => {
+      if (e?.detail) {
+        setUserProfile(e.detail);
+      } else {
+        setUserProfile(loadUserProfile());
+      }
+    };
+    const handleReplayEntrance = () => {
+      setShowEntrance(true);
+    };
+    window.addEventListener('scav-user-profile-changed', handleProfileChange);
+    window.addEventListener('scav-replay-entrance', handleReplayEntrance);
+    return () => {
+      window.removeEventListener('scav-user-profile-changed', handleProfileChange);
+      window.removeEventListener('scav-replay-entrance', handleReplayEntrance);
+    };
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    const unsub = subscribeRuntimeMode((m) => {
+      if (mounted) setRuntimeMode(m);
+    });
+    void probeRuntimeMode().then((m) => {
+      if (mounted) setRuntimeMode(m);
+    });
+    return () => {
+      mounted = false;
+      unsub();
+    };
+  }, []);
+
+  const handleReprobeRuntimeMode = async () => {
+    setIsProbingMode(true);
+    try {
+      const m = await probeRuntimeMode(1800);
+      setRuntimeMode(m);
+    } finally {
+      setIsProbingMode(false);
+    }
+  };
 
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     const stored = localStorage.getItem(THEME_KEY);
@@ -400,11 +432,15 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    const cleanupLightbox = initLightbox();
+    return cleanupLightbox;
+  }, []);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandOpen((open) => !open);
-        setCommandQuery('');
       } else if (e.key === 'Escape') {
         setCommandOpen(false);
       }
@@ -432,11 +468,52 @@ export default function App() {
     });
   };
 
-  const handleNavigate = (next: TabKey) => {
+  const handleNavigate = (
+    next: TabKey,
+    opts?: {
+      ascentSection?: AscentSectionKey;
+      adreSubTab?: AdreSubTabKey;
+      upgradeSubTab?: UpgradeSubTabKey;
+    }
+  ) => {
     const resolved = resolveCanonicalTab(next);
+    if (opts?.ascentSection !== undefined) setAscentFocusSection(opts.ascentSection);
+    if (opts?.adreSubTab !== undefined) setAdreSubTab(opts.adreSubTab);
+    if (opts?.upgradeSubTab !== undefined) setUpgradeFocusSubTab(opts.upgradeSubTab);
+    setVisitedTabs((prev) => {
+      if (prev.has(resolved)) return prev;
+      const nextSet = new Set(prev);
+      nextSet.add(resolved);
+      return nextSet;
+    });
     setTab(resolved);
     setMobileSheetOpen(false);
     void recordUserLearningSignal('tab', resolved);
+  };
+
+  const handleSelectLeftDestination = (dest: LeftNavDestination) => {
+    handleNavigate(dest.tab, {
+      ascentSection: dest.ascentSection,
+      adreSubTab: dest.adreSubTab,
+      upgradeSubTab: dest.upgradeSubTab,
+    });
+  };
+
+  const handleOpenInPhotoStudio = (handoff: {
+    url: string;
+    assetId?: string;
+    title?: string;
+    prompt?: string;
+    sha256?: string;
+    origin?: string;
+  }) => {
+    try {
+      sessionStorage.setItem('scavenger_studio_handoff', JSON.stringify(handoff));
+      window.dispatchEvent(new CustomEvent('scavenger-studio-handoff', { detail: handoff }));
+    } catch {
+      // Ignore storage errors
+    }
+    handleNavigate('photo_studio');
   };
 
   // Resizable desktop left sidebar & right inspector handlers
@@ -1643,49 +1720,165 @@ export default function App() {
   }, [activeCase]);
 
   const currentOsMeta = OS_SWITCHER.find((o) => o.id === prefs.activeOS) || OS_SWITCHER[0];
+  const activeRoute = findActiveSectionAndItem({
+    tab: canonicalTab,
+    ascentSection: ascentFocusSection,
+    adreSubTab,
+    upgradeSubTab: upgradeFocusSubTab,
+  });
 
-  const renderSidebarGroups = (isMobile = false) =>
-    NAV_GROUPS.map((group) => {
-      const items =
-        prefs.experienceMode === 'complete' || isMobile
-          ? group.items
-          : group.items.filter((i) => i.starter);
-      if (items.length === 0) return null;
-      return (
-        <div key={group.title}>
-          <div className="px-3 pb-1.5 text-[10px] font-bold tracking-wider text-slate-400 dark:text-slate-500 uppercase">
-            {group.title}
+  const renderInspectorContent = () => (
+    <div className="p-4 space-y-4 overflow-y-auto text-xs flex-1">
+      <div className="space-y-1.5">
+        <div className="text-[11px] uppercase tracking-wider font-semibold text-slate-400">
+          Active Section
+        </div>
+        <div className="p-3 rounded-md bg-[#F8FAFC] dark:bg-[#131722] border border-[#E2E8F0] dark:border-[#2A2E39] space-y-1">
+          <div className="font-semibold text-slate-900 dark:text-white">
+            {activeRoute.section.label} · {activeRoute.item.label}
           </div>
-          <div className="space-y-0.5">
-            {items.map((item) => {
-              const Icon = item.icon;
-              const active = canonicalTab === item.key;
-              return (
-                <button
-                  key={item.key}
-                  onClick={() => handleNavigate(item.key)}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 lg:py-2 text-xs font-medium rounded-md transition-colors whitespace-nowrap min-h-[44px] lg:min-h-0 ${
-                    active
-                      ? 'bg-[#2962FF]/10 text-[#2962FF] dark:bg-[#2962FF]/20 dark:text-[#60A5FA] font-semibold'
-                      : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#2A2E39]/70 hover:text-slate-900 dark:hover:text-white'
-                  }`}
-                >
-                  <span className="flex items-center gap-2.5 min-w-0">
-                    <Icon
-                      className={`w-4 h-4 shrink-0 ${
-                        active ? 'text-[#2962FF] dark:text-[#60A5FA]' : 'text-slate-400 dark:text-slate-400'
-                      }`}
-                    />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {active && <ChevronRight className="w-3.5 h-3.5 shrink-0 opacity-70" />}
-                </button>
-              );
-            })}
+          <div className="text-slate-500 dark:text-slate-400 leading-relaxed">
+            {activeRoute.item.description || currentOsMeta.summary}
           </div>
         </div>
-      );
-    });
+      </div>
+
+      <div className="space-y-2">
+        <div className="text-[11px] uppercase tracking-wider font-semibold text-slate-400">
+          {activeCase ? 'Verification Queue' : 'Workspace Status'}
+        </div>
+        {activeCase ? (
+          <div className="divide-y divide-[#E2E8F0] dark:divide-[#2A2E39] border border-[#E2E8F0] dark:border-[#2A2E39] rounded-md">
+            <div className="p-2.5 flex items-center justify-between">
+              <span className="text-slate-600 dark:text-slate-300">Pending extraction</span>
+              <span className="font-mono-tabular font-semibold">{inspectorMetrics.pendingDocs}</span>
+            </div>
+            <div className="p-2.5 flex items-center justify-between">
+              <span className="text-slate-600 dark:text-slate-300">Approved claims</span>
+              <span className="font-mono-tabular font-semibold text-emerald-600 dark:text-emerald-400">
+                {inspectorMetrics.approvedEdges}/{activeCase.edges.length}
+              </span>
+            </div>
+            <div className="p-2.5 flex items-center justify-between">
+              <span className="text-slate-600 dark:text-slate-300">Unreviewed counter-records</span>
+              <span
+                className={`font-mono-tabular font-semibold ${
+                  inspectorMetrics.unreviewedContra > 0
+                    ? 'text-red-600 dark:text-red-400'
+                    : 'text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {inspectorMetrics.unreviewedContra}
+              </span>
+            </div>
+            <div className="p-2.5 flex items-center justify-between">
+              <span className="text-slate-600 dark:text-slate-300">Kill conditions</span>
+              <span className="font-mono-tabular font-semibold">
+                {activeCase.killConditions.length}
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div className="p-3 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722] space-y-2">
+            <div className="font-medium text-slate-900 dark:text-white">
+              Clean Slate Ready
+            </div>
+            <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
+              No active dossier loaded. Previous investigations remain safely stored in the Permanent Archive ({archivedCasesCount} archived).
+            </p>
+            <button
+              onClick={() => {
+                setMobileInspectorOpen(false);
+                handleNavigate('archive');
+              }}
+              className="w-full py-2 px-2.5 text-xs font-semibold rounded border border-[#E2E8F0] dark:border-[#2A2E39] hover:border-[#2962FF] min-h-[40px]"
+            >
+              Open Investigation Archive
+            </button>
+          </div>
+        )}
+      </div>
+
+      {activeCase && (
+        <button
+          type="button"
+          onClick={() => {
+            setMobileInspectorOpen(false);
+            handleRequestClearActive();
+          }}
+          className="w-full py-2 px-3 border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 font-semibold rounded-md hover:border-[#2962FF] hover:text-[#2962FF] flex items-center justify-center gap-1.5 min-h-[40px]"
+        >
+          <Archive className="w-3.5 h-3.5" />
+          <span>CLEAR ACTIVE INVESTIGATION</span>
+        </button>
+      )}
+
+      {activeCase && inspectorMetrics.pendingDocs > 0 && (
+        <button
+          disabled={isExtractingBatch}
+          onClick={handleExtractAllPending}
+          className="w-full py-2 px-3 bg-[#2962FF] text-white font-semibold rounded-md hover:bg-[#1E53E5] disabled:opacity-50 min-h-[40px]"
+        >
+          {isExtractingBatch
+            ? 'Extracting...'
+            : `Extract ${inspectorMetrics.pendingDocs} Pending Source(s)`}
+        </button>
+      )}
+
+      <div className="space-y-1.5">
+        <div className="text-[11px] uppercase tracking-wider font-semibold text-slate-400">
+          Quick Visualisations
+        </div>
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            onClick={() => {
+              setMobileInspectorOpen(false);
+              handleNavigate('evidence');
+            }}
+            className="p-2 border border-[#E2E8F0] dark:border-[#2A2E39] rounded text-left hover:border-[#2962FF] min-h-[40px]"
+          >
+            Relationship Graph
+          </button>
+          <button
+            onClick={() => {
+              setMobileInspectorOpen(false);
+              handleNavigate('globe');
+            }}
+            className="p-2 border border-[#E2E8F0] dark:border-[#2A2E39] rounded text-left hover:border-[#2962FF] min-h-[40px]"
+          >
+            3D Global Map
+          </button>
+          <button
+            onClick={() => {
+              setMobileInspectorOpen(false);
+              handleNavigate('chronology');
+            }}
+            className="p-2 border border-[#E2E8F0] dark:border-[#2A2E39] rounded text-left hover:border-[#2962FF] min-h-[40px]"
+          >
+            Timeline & Squeeze
+          </button>
+          <button
+            onClick={() => {
+              setMobileInspectorOpen(false);
+              handleNavigate('qr_distribution');
+            }}
+            className="p-2 border border-[#E2E8F0] dark:border-[#2A2E39] rounded text-left hover:border-[#2962FF] min-h-[40px]"
+          >
+            Regenerative QR
+          </button>
+        </div>
+      </div>
+
+      {prefs.customCoachTip && (
+        <div className="p-3 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722] text-[11px] text-slate-600 dark:text-slate-300">
+          <strong className="block text-slate-900 dark:text-white mb-0.5">
+            Custom Guidance Note
+          </strong>
+          {prefs.customCoachTip}
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F8FAFC] dark:bg-[#131722] text-[#0F172A] dark:text-[#D1D4DC] relative">
@@ -1710,13 +1903,15 @@ export default function App() {
       />
 
       {/* Strict 3-Zone Top Header Bar */}
-      <header className="sticky top-0 z-30 h-14 px-4 lg:px-6 bg-[#FFFFFF]/95 dark:bg-[#1E222D]/95 backdrop-blur border-b border-[#E2E8F0] dark:border-[#2A2E39] flex items-center justify-between gap-8">
-        {/* Zone 1: Single-element Brand Wordmark */}
-        <div className="flex items-center gap-3 shrink-0">
+      <header className="sticky top-0 z-30 h-14 px-3 sm:px-4 lg:px-6 bg-[#FFFFFF]/95 dark:bg-[#1E222D]/95 backdrop-blur border-b border-[#E2E8F0] dark:border-[#2A2E39] flex items-center justify-between gap-3 sm:gap-6">
+        {/* Zone 1: Mobile Left-Drawer Toggle + Brand Wordmark */}
+        <div className="flex items-center gap-2.5 shrink-0">
           <button
+            type="button"
             onClick={() => setMobileSheetOpen((v) => !v)}
-            aria-label="Open all SCAVENGER tools and operating systems"
-            className="lg:hidden p-2 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 min-w-[40px] min-h-[40px] flex items-center justify-center"
+            aria-label="Open left navigation menu"
+            aria-expanded={mobileSheetOpen}
+            className="lg:hidden p-2 rounded-lg border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 min-w-[44px] min-h-[44px] flex items-center justify-center"
           >
             {mobileSheetOpen ? <X className="w-4 h-4" /> : <Menu className="w-4 h-4" />}
           </button>
@@ -1726,7 +1921,7 @@ export default function App() {
               e.preventDefault();
               handleNavigate('overview');
             }}
-            className="font-display text-lg font-semibold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
+            className="font-display text-base sm:text-lg font-semibold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
           >
             {prefs.customBrandName || 'SCAVENGER'}
           </a>
@@ -1743,45 +1938,119 @@ export default function App() {
           </span>
         </div>
 
-        {/* Zone 3: Private Creator Briefing (creator mode only) + Archive + Theme Toggle + Single Primary Action */}
-        <div className="flex items-center gap-2.5 shrink-0">
+        {/* Zone 3: Non-Obstructive Header Utilities (Find, Jump, Guide, Theme, Run Ingestion) */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <OfflineIndicator />
           {isCreatorMode && (
             <button
               onClick={() => setCreatorModalOpen(true)}
               title="Creator & Lead Engineer Capability Dossier"
               aria-label="Creator Briefing"
-              className="p-2 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-colors"
+              className="p-2 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-colors min-w-[40px] min-h-[40px] flex items-center justify-center"
             >
               <UserCheck className="w-4 h-4" />
             </button>
           )}
           <button
             type="button"
-            onClick={() => {
-              setCommandQuery('');
-              setCommandOpen(true);
-            }}
-            title="Quick-Find Command Palette (Cmd+K / Ctrl+K)"
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2E39] transition-colors whitespace-nowrap shrink-0"
+            onClick={() => void handleReprobeRuntimeMode()}
+            disabled={isProbingMode}
+            title={
+              runtimeMode === 'server'
+                ? 'Full Mode: Express proxy connected (click to re-check)'
+                : 'Standalone Mode: Running offline without proxy (click to re-check)'
+            }
+            className={`hidden md:inline-flex items-center gap-1.5 px-2 py-1.5 text-[11px] font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+              runtimeMode === 'server'
+                ? 'border-emerald-200 dark:border-emerald-800/80 bg-emerald-50/80 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                : 'border-amber-200 dark:border-amber-800/80 bg-amber-50/80 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
+            }`}
           >
-            <Command className="w-3.5 h-3.5 text-[#2962FF]" />
-            <span>Quick Find</span>
-            <kbd className="text-[10px] font-mono-tabular opacity-70">⌘K</kbd>
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                runtimeMode === 'server' ? 'bg-emerald-500' : 'bg-amber-500'
+              }`}
+            />
+            {isProbingMode ? 'Checking...' : runtimeMode === 'server' ? 'Full Mode' : 'Standalone'}
           </button>
           <button
-            onClick={() => handleNavigate('archive')}
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2E39] transition-colors whitespace-nowrap shrink-0"
+            type="button"
+            onClick={() => setCommandOpen(true)}
+            title="Find anything in the app (Cmd+K / Ctrl+K)"
+            aria-label="Find anything"
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2E39] transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
           >
-            <Archive className="w-3.5 h-3.5" />
-            <span>Archive</span>
-            <span className="font-mono-tabular text-slate-500 dark:text-slate-400">
-              ({archivedCasesCount})
+            <Search className="w-3.5 h-3.5 text-[#2962FF]" />
+            <span className="hidden sm:inline">Find</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setGuideOpen(false);
+              setJumpOpen((v) => !v);
+            }}
+            title="Quick Jump & Command Prompt"
+            aria-label="Quick Jump"
+            aria-expanded={jumpOpen}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
+              jumpOpen
+                ? 'border-[#2962FF] bg-[#2962FF]/10 text-[#2962FF]'
+                : 'border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2E39]'
+            }`}
+          >
+            <Command className="w-3.5 h-3.5 text-[#2962FF]" />
+            <span className="hidden sm:inline">Jump</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setShareModalOpen(true)}
+            title="Share app link or export/import investigation dossiers"
+            aria-label="Share & Collaborate"
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2E39] transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+          >
+            <Share2 className="w-3.5 h-3.5 text-[#2962FF]" />
+            <span className="hidden sm:inline">Share</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setProfileModalOpen(true)}
+            title={
+              userProfile.preferredName
+                ? `User Profile: ${userProfile.preferredName} (${userProfile.roleOrCallsign || 'Lead Analyst'})`
+                : 'User Profile & Untainted App Export'
+            }
+            aria-label="User Profile"
+            className="inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2E39] transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+          >
+            <User className="w-3.5 h-3.5 text-[#2962FF]" />
+            <span className="hidden sm:inline">
+              {userProfile.preferredName ? userProfile.preferredName : 'Profile'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setJumpOpen(false);
+              setGuideOpen((v) => !v);
+            }}
+            title="Directions & Interactive Guide"
+            aria-label="Directions & Guide"
+            aria-expanded={guideOpen}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
+              guideOpen
+                ? 'border-[#2962FF] bg-[#2962FF]/10 text-[#2962FF]'
+                : 'border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2E39]'
+            }`}
+          >
+            <Compass className="w-3.5 h-3.5 text-[#2962FF]" />
+            <span className="hidden sm:inline">
+              {guideProgress ? `Guide ${guideProgress}` : 'Guide'}
             </span>
           </button>
           <button
             onClick={() => setDarkMode((d) => !d)}
             aria-label="Toggle color theme"
-            className="p-2 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2E39] transition-colors"
+            className="p-2 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2E39] transition-colors min-w-[40px] min-h-[40px] flex items-center justify-center"
           >
             {darkMode ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
           </button>
@@ -1798,262 +2067,130 @@ export default function App() {
                 ]
               )
             }
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold bg-[#2962FF] text-white rounded-md hover:bg-[#1E53E5] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 sm:px-3.5 py-2 text-xs font-semibold bg-[#2962FF] text-white rounded-md hover:bg-[#1E53E5] disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
           >
             <Search className="w-3.5 h-3.5" />
-            {isIngesting ? 'Ingesting...' : 'Run Ingestion'}
+            <span className="sm:hidden">{isIngesting ? '...' : 'Ingest'}</span>
+            <span className="hidden sm:inline">
+              {isIngesting ? 'Ingesting...' : 'Run Ingestion'}
+            </span>
           </button>
         </div>
       </header>
 
       <div className="flex-1 flex min-w-0 relative">
-        {/* Desktop Collapsible & Resizable Left Sidebar */}
-        {!prefs.sidebarCollapsed && (
-          <aside
-            style={{ width: prefs.sidebarWidth }}
-            className="hidden lg:flex flex-col shrink-0 bg-[#FFFFFF] dark:bg-[#1E222D] border-r border-[#E2E8F0] dark:border-[#2A2E39] relative"
-          >
-            <div className="flex-1 overflow-y-auto p-4 space-y-5">
-              <div className="flex items-center justify-between px-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 dark:text-slate-500">
-                  Workspace Mode
-                </span>
-                <button
-                  onClick={() =>
-                    updatePrefs((p) => ({
-                      ...p,
-                      experienceMode: p.experienceMode === 'guided' ? 'complete' : 'guided',
-                    }))
-                  }
-                  className="text-[11px] font-semibold text-[#2962FF] dark:text-[#60A5FA] hover:underline"
-                >
-                  {prefs.experienceMode === 'guided' ? 'Starter · Guided' : 'Complete · All'}
-                </button>
-              </div>
+        {/* Persistent Left-Side Vertical Navigation (Sticky Desktop Rail + Mobile Slide-In Drawer) */}
+        <LeftNavigation
+          brandName={prefs.customBrandName || 'SCAVENGER'}
+          activeTab={canonicalTab}
+          ascentSection={ascentFocusSection}
+          adreSubTab={adreSubTab}
+          upgradeSubTab={upgradeFocusSubTab}
+          archivedCasesCount={archivedCasesCount}
+          pendingDocsCount={inspectorMetrics.pendingDocs}
+          runtimeMode={runtimeMode}
+          isProbingMode={isProbingMode}
+          mobileOpen={mobileSheetOpen}
+          onCloseMobile={() => setMobileSheetOpen(false)}
+          sidebarCollapsed={prefs.sidebarCollapsed}
+          sidebarWidth={prefs.sidebarWidth}
+          onToggleCollapse={() =>
+            updatePrefs((p) => ({ ...p, sidebarCollapsed: !p.sidebarCollapsed }))
+          }
+          onStartResizeSidebar={startResizeSidebar}
+          onSelectDestination={handleSelectLeftDestination}
+          onOpenQuickFind={() => setCommandOpen(true)}
+          onOpenJumpBar={() => {
+            setGuideOpen(false);
+            setJumpOpen(true);
+          }}
+          onOpenGuide={() => {
+            setJumpOpen(false);
+            setGuideOpen(true);
+          }}
+          onOpenInspector={() => setMobileInspectorOpen(true)}
+          onReprobeRuntimeMode={() => void handleReprobeRuntimeMode()}
+          guideProgressText={guideProgress}
+        />
 
-              <nav className="space-y-5" aria-label="Investigation sections">
-                {renderSidebarGroups(false)}
-              </nav>
-
-              {prefs.experienceMode === 'guided' && (
-                <button
-                  onClick={() => updatePrefs((p) => ({ ...p, experienceMode: 'complete' }))}
-                  className="w-full px-3 py-2 text-xs font-medium border border-dashed border-[#E2E8F0] dark:border-[#2A2E39] rounded-md text-slate-600 dark:text-slate-300 hover:border-[#2962FF] hover:text-[#2962FF] transition-colors flex items-center justify-center gap-1.5"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Expand All 14 Engines
-                </button>
-              )}
-
-              <div className="pt-4 border-t border-[#E2E8F0] dark:border-[#2A2E39] space-y-2.5 text-xs text-slate-500 dark:text-slate-400 px-2">
-                <button
-                  type="button"
-                  onClick={() => window.dispatchEvent(new CustomEvent('scav-open-tour'))}
-                  className="w-full px-3 py-2 text-xs font-semibold rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-[#2A2E39] flex items-center justify-center gap-1.5"
-                >
-                  <Compass className="w-3.5 h-3.5 text-[#2962FF]" />
-                  14-Tool Interactive Tour
-                </button>
-                <PWAInstallButton />
-              </div>
-            </div>
-
-            {/* Desktop Horizontal Resize Handle */}
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize navigation rail"
-              onMouseDown={startResizeSidebar}
-              title="Drag to resize navigation rail"
-              className="hidden lg:block absolute top-0 right-0 w-1 h-full cursor-col-resize hover:bg-[#2962FF]/40 transition-colors"
-            />
-          </aside>
-        )}
-
-        {/* Main Workspace Canvas */}
-        <main className="flex-1 min-w-0 p-4 sm:p-5 lg:p-7 pb-24 lg:pb-10">
-          <div className="max-w-[1280px] mx-auto space-y-5">
-            {/* Mobile APK-Aligned 4-Card OS Switcher + Mode Meta + Color-Coded Sub-Nav */}
-            <div className="space-y-2.5">
-              {/* Row 1: 4-Card Operating System Grid matching APK .ap-switch */}
-              <div
-                className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 bg-[#FFFFFF] dark:bg-[#1E222D] border border-[#E2E8F0] dark:border-[#2A2E39] rounded-xl"
-                role="tablist"
-                aria-label="Operating system switcher"
-              >
-                {OS_SWITCHER.filter((o) => o.id !== 'unified').map((os) => {
-                  const active =
-                    prefs.activeOS === os.id ||
-                    (prefs.activeOS === 'unified' && os.id === 'scav' && canonicalTab === 'overview');
-                  return (
-                    <button
-                      key={os.id}
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => {
-                        updatePrefs((p) => ({ ...p, activeOS: os.id }));
-                        void recordUserLearningSignal('os', os.id);
-                        handleNavigate(os.targetTab);
-                      }}
-                      title={os.summary}
-                      className={`min-h-[48px] px-2.5 py-2 rounded-lg text-center border transition-colors whitespace-nowrap shrink-0 flex flex-col items-center justify-center leading-tight ${
-                        active
-                          ? os.accentBg
-                          : 'border-transparent text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#2A2E39] hover:text-slate-900 dark:hover:text-white'
-                      }`}
-                    >
-                      <span className="text-xs font-bold">{os.label}</span>
-                      <span className="text-[10px] font-medium opacity-85">{os.subtitle}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Row 2: Mode Meta Strip (Crest + Brand/Complexity + Sidebar/Inspector/Unified controls) */}
-              {(() => {
-                const crest =
-                  prefs.interfaceCrests?.[canonicalTab] ||
-                  DEFAULT_INTERFACE_CRESTS[canonicalTab] ||
-                  DEFAULT_INTERFACE_CRESTS.overview;
-                return (
-                  <div className="px-3 py-2 bg-[#FFFFFF] dark:bg-[#1E222D] border border-[#E2E8F0] dark:border-[#2A2E39] rounded-xl flex flex-wrap items-center justify-between gap-2.5 text-xs">
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <button
-                        onClick={() =>
-                          updatePrefs((p) => ({ ...p, sidebarCollapsed: !p.sidebarCollapsed }))
-                        }
-                        title={
-                          prefs.sidebarCollapsed
-                            ? 'Expand navigation rail'
-                            : 'Collapse navigation rail'
-                        }
-                        aria-label={
-                          prefs.sidebarCollapsed
-                            ? 'Expand navigation rail'
-                            : 'Collapse navigation rail'
-                        }
-                        className="hidden lg:inline-flex p-1.5 rounded border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#2A2E39] shrink-0"
-                      >
-                        {prefs.sidebarCollapsed ? (
-                          <PanelLeftOpen className="w-4 h-4" />
-                        ) : (
-                          <PanelLeftClose className="w-4 h-4" />
-                        )}
-                      </button>
-
-                      <InterfaceCrestCanvas
-                        interfaceId={canonicalTab}
-                        letter={crest.letter}
-                        accent={crest.accent}
-                        motif={crest.motif}
-                        behavior={prefs.crestBehavior || 'coalesce-disintegrate'}
-                      />
-                      <div className="min-w-0">
-                        <div className="text-slate-900 dark:text-slate-100 font-semibold truncate">
-                          {prefs.customBrandName || 'SCAVENGER'} ·{' '}
-                          {prefs.experienceMode === 'guided' ? 'Starter' : 'Complete'}
-                          <span className="font-normal text-slate-500 dark:text-slate-400 ml-1.5 font-mono-tabular text-[11px]">
-                            {activeCase
-                              ? `· ${activeCase.docs.length} sources · ${activeCase.entities.length} entities · ${activeCase.edges.length} edges`
-                              : `· Clean Slate · ${cases.length} saved dossier(s)`}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                          {crest.motif}
-                        </div>
+        {/* Main Workspace Canvas (no bottom padding obstruction) */}
+        <main className="flex-1 min-w-0 p-3.5 sm:p-5 lg:p-6 pb-8">
+          <div className="max-w-[1280px] mx-auto space-y-4">
+            {/* Single-Row Contextual Workspace Header (replaces stacked bottom/top nav bars) */}
+            {(() => {
+              const crest =
+                prefs.interfaceCrests?.[canonicalTab] ||
+                DEFAULT_INTERFACE_CRESTS[canonicalTab] ||
+                DEFAULT_INTERFACE_CRESTS.overview;
+              return (
+                <div className="px-3.5 py-2.5 bg-[#FFFFFF] dark:bg-[#1E222D] border border-[#E2E8F0] dark:border-[#2A2E39] rounded-xl flex flex-wrap items-center justify-between gap-2.5 text-xs">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <InterfaceCrestCanvas
+                      interfaceId={canonicalTab}
+                      letter={crest.letter}
+                      accent={crest.accent}
+                      motif={crest.motif}
+                      behavior={prefs.crestBehavior || 'coalesce-disintegrate'}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5 text-slate-900 dark:text-slate-100 font-semibold truncate">
+                        <span className="text-slate-500 dark:text-slate-400 font-normal">
+                          {activeRoute.section.label}
+                        </span>
+                        <span className="text-slate-400" aria-hidden="true">
+                          /
+                        </span>
+                        <span className="truncate">{activeRoute.item.label}</span>
                       </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 flex-wrap ml-auto">
-                      <button
-                        onClick={() => {
-                          updatePrefs((p) => ({ ...p, activeOS: 'unified' }));
-                          handleNavigate('overview');
-                        }}
-                        className={`px-2.5 py-1.5 rounded-md text-[11px] font-semibold border transition-colors whitespace-nowrap shrink-0 ${
-                          prefs.activeOS === 'unified' && canonicalTab === 'overview'
-                            ? 'border-[#2962FF] bg-[#2962FF]/10 text-[#2962FF] dark:text-[#60A5FA]'
-                            : 'border-[#E2E8F0] dark:border-[#2A2E39] text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#2A2E39]'
-                        }`}
-                      >
-                        Unified Desk
-                      </button>
-
-                      <div className="hidden sm:flex items-center border border-[#E2E8F0] dark:border-[#2A2E39] rounded-md p-0.5 text-[11px]">
-                        <button
-                          onClick={() => updatePrefs((p) => ({ ...p, experienceMode: 'guided' }))}
-                          className={`px-2.5 py-1 rounded font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                            prefs.experienceMode === 'guided'
-                              ? 'bg-[#2962FF] text-white'
-                              : 'text-slate-600 dark:text-slate-400'
-                          }`}
-                        >
-                          Starter · Guided
-                        </button>
-                        <button
-                          onClick={() => updatePrefs((p) => ({ ...p, experienceMode: 'complete' }))}
-                          className={`px-2.5 py-1 rounded font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                            prefs.experienceMode === 'complete'
-                              ? 'bg-[#2962FF] text-white'
-                              : 'text-slate-600 dark:text-slate-400'
-                          }`}
-                        >
-                          Complete · All Engines
-                        </button>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono-tabular truncate">
+                        {activeCase
+                          ? `${activeCase.title} · ${activeCase.docs.length} sources · ${activeCase.entities.length} entities · ${activeCase.edges.length} edges`
+                          : `Clean Slate · ${cases.length} saved dossier(s)`}
                       </div>
-
-                      <button
-                        onClick={() => updatePrefs((p) => ({ ...p, inspectorOpen: !p.inspectorOpen }))}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 ${
-                          prefs.inspectorOpen
-                            ? 'border-[#2962FF] bg-[#2962FF]/10 text-[#2962FF] dark:text-[#60A5FA]'
-                            : 'border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2E39]'
-                        }`}
-                      >
-                        {prefs.inspectorOpen ? (
-                          <PanelRightClose className="w-3.5 h-3.5" />
-                        ) : (
-                          <PanelRightOpen className="w-3.5 h-3.5" />
-                        )}
-                        <span>Inspector</span>
-                        {inspectorMetrics.unreviewedContra > 0 && (
-                          <span className="font-mono-tabular text-amber-600 dark:text-amber-400">
-                            · {inspectorMetrics.unreviewedContra}
-                          </span>
-                        )}
-                      </button>
                     </div>
                   </div>
-                );
-              })()}
 
-              {/* Row 3: Contextual Horizontal Sub-Nav mirroring APK .ap-subnav */}
-              <div
-                className="flex items-center gap-1.5 overflow-x-auto pb-0.5"
-                role="navigation"
-                aria-label={`${currentOsMeta.label} sections`}
-              >
-                {(prefs.experienceMode === 'complete'
-                  ? currentOsMeta.subTabs
-                  : currentOsMeta.subTabs.filter((st) => st.starter !== false)
-                ).map((st) => {
-                  const isActive = canonicalTab === st.key;
-                  return (
+                  <div className="flex items-center gap-1.5 flex-wrap ml-auto">
                     <button
-                      key={st.key}
-                      onClick={() => handleNavigate(st.key)}
-                      className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap shrink-0 ${
-                        isActive
-                          ? currentOsMeta.accentBg
-                          : 'bg-[#FFFFFF] dark:bg-[#1E222D] border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:border-slate-400 dark:hover:border-slate-500'
+                      type="button"
+                      onClick={() => window.dispatchEvent(new CustomEvent('scav-open-tour'))}
+                      className="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-600 dark:text-slate-300 hover:border-[#2962FF] hover:text-[#2962FF] text-[11px] font-medium"
+                    >
+                      <Compass className="w-3.5 h-3.5" />
+                      <span>Tour</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (window.innerWidth >= 1280) {
+                          updatePrefs((p) => ({ ...p, inspectorOpen: !p.inspectorOpen }));
+                        } else {
+                          setMobileInspectorOpen((v) => !v);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
+                        prefs.inspectorOpen || mobileInspectorOpen
+                          ? 'border-[#2962FF] bg-[#2962FF]/10 text-[#2962FF] dark:text-[#60A5FA]'
+                          : 'border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2E39]'
                       }`}
                     >
-                      {st.label}
+                      {prefs.inspectorOpen ? (
+                        <PanelRightClose className="w-3.5 h-3.5" />
+                      ) : (
+                        <PanelRightOpen className="w-3.5 h-3.5" />
+                      )}
+                      <span>Inspector</span>
+                      {inspectorMetrics.unreviewedContra > 0 && (
+                        <span className="font-mono-tabular text-amber-600 dark:text-amber-400">
+                          · {inspectorMetrics.unreviewedContra}
+                        </span>
+                      )}
                     </button>
-                  );
-                })}
-              </div>
-            </div>
+                  </div>
+                </div>
+              );
+            })()}
 
             {activeCase && (
               <TutorialBanner
@@ -2117,27 +2254,42 @@ export default function App() {
               </div>
             )}
 
-            {canonicalTab === 'archive' && (
-              <ArchiveTab
-                cases={cases}
-                activeCaseId={activeId}
-                onCreateBlank={handleCreateCase}
-                onSelectOrReopenCase={handleSelectOrReopenCase}
-                onChangeCaseStatus={handleChangeCaseStatus}
-                onClearActiveWorkspace={handleRequestClearActive}
-                onRenameCaseById={handleRenameCaseById}
-                onUpdateCaseMetadata={handleUpdateCaseMetadata}
-                onRestoreRecoveredCase={handleRestoreRecoveredCase}
-                onPermanentDeleteCase={handlePermanentDeleteCase}
-              />
+            {visitedTabs.has('archive') && (
+              <div className={canonicalTab === 'archive' ? 'block' : 'hidden'}>
+                <ArchiveTab
+                  cases={cases}
+                  activeCaseId={activeId}
+                  onCreateBlank={handleCreateCase}
+                  onSelectOrReopenCase={handleSelectOrReopenCase}
+                  onChangeCaseStatus={handleChangeCaseStatus}
+                  onClearActiveWorkspace={handleRequestClearActive}
+                  onRenameCaseById={handleRenameCaseById}
+                  onUpdateCaseMetadata={handleUpdateCaseMetadata}
+                  onRestoreRecoveredCase={handleRestoreRecoveredCase}
+                  onPermanentDeleteCase={handlePermanentDeleteCase}
+                />
+              </div>
             )}
 
-            {canonicalTab !== 'archive' &&
-              !activeCase &&
-              !['upgrades', 'qr_distribution', 'apk', 'audit', 'ascent_hub'].includes(canonicalTab) && (
+            {!activeCase &&
+              ![
+                'archive',
+                'ai_engine',
+                'upgrades',
+                'qr_distribution',
+                'apk',
+                'audit',
+                'ascent_hub',
+                'photo_studio',
+                'adre',
+                'mesh_portal',
+                'business_retail',
+              ].includes(canonicalTab) && (
                 <CleanSlateWorkspace
                   cases={cases}
                   lastArchivedTitle={lastArchivedTitle}
+                  userPreferredName={userProfile.preferredName}
+                  onOpenProfile={() => setProfileModalOpen(true)}
                   onStartBlankInvestigation={(title, question) =>
                     handleCreateCase(title, question)
                   }
@@ -2148,105 +2300,142 @@ export default function App() {
                 />
               )}
 
-            {canonicalTab === 'ascent_hub' && (
-              <AscentEcosystemHub
-                activeCase={activeCase}
-                allCases={cases}
-                onNavigateScavenger={handleNavigate}
-                onRequestClearActive={handleRequestClearActive}
-              />
+            {visitedTabs.has('ai_engine') && (
+              <div className={canonicalTab === 'ai_engine' ? 'block' : 'hidden'}>
+                <section className="p-4 sm:p-5 bg-[#FFFFFF] dark:bg-[#1E222D] border border-[#E2E8F0] dark:border-[#2A2E39] rounded-xl">
+                  <AiRouterPanel
+                    externalSnapshot={aiRouterSnapshot}
+                    onSnapshotChange={setAiRouterSnapshot}
+                  />
+                </section>
+              </div>
             )}
 
-            {canonicalTab === 'overview' && activeCase && (
-              <OverviewTab
-                activeCase={activeCase}
-                cases={cases}
-                prefs={prefs}
-                isIngesting={isIngesting}
-                isExtractingBatch={isExtractingBatch}
-                isOrchestrating={isOrchestrating}
-                onUpdatePrefs={updatePrefs}
-                onSelectCase={(id) => void handleSelectOrReopenCase(id)}
-                onCreateCase={(title) => handleCreateCase(title)}
-                onRenameCase={(title) =>
-                  updateActiveCase((c) => appendAudit({ ...c, title }, `Renamed case to "${title}"`))
-                }
-                onRequestClearActive={handleRequestClearActive}
-                onChangeCaseStatus={handleChangeCaseStatus}
-                onLoadHandoverPreset={handleLoadHandoverPreset}
-                onUpdateQuestionScope={(question, scope) =>
-                  updateActiveCase((c) =>
-                    appendAudit({ ...c, question, scope }, 'Updated research question and scope')
-                  )
-                }
-                onRunAutomatedIngestion={handleRunAutomatedIngestion}
-                onExtractAllPending={handleExtractAllPending}
-                onStartOrchestration={handleStartOrchestration}
-                onPauseOrchestration={handlePauseOrchestration}
-                onResumeOrchestration={handleResumeOrchestration}
-                onCancelOrchestration={handleCancelOrchestration}
-                onNavigate={handleNavigate}
-                onUpdateCase={updateActiveCase}
-                aiRouterSnapshot={aiRouterSnapshot}
-                onAiRouterSnapshotChange={setAiRouterSnapshot}
-              />
+            {visitedTabs.has('ascent_hub') && (
+              <div className={canonicalTab === 'ascent_hub' ? 'block' : 'hidden'}>
+                <AscentEcosystemHub
+                  activeCase={activeCase}
+                  allCases={cases}
+                  initialSection={ascentFocusSection}
+                  onSectionChange={(sec) => setAscentFocusSection(sec)}
+                  onNavigateScavenger={handleNavigate}
+                  onRequestClearActive={handleRequestClearActive}
+                  onUpdateCase={updateActiveCase}
+                  onOpenInPhotoStudio={handleOpenInPhotoStudio}
+                />
+              </div>
             )}
 
-            {canonicalTab === 'sources' && activeCase && (
-              <SourcesTab
-                activeCase={activeCase}
-                isIngesting={isIngesting}
-                extractingDocId={extractingDocId}
-                isExtractingBatch={isExtractingBatch}
-                onRunAutomatedIngestion={handleRunAutomatedIngestion}
-                onIngestUrl={handleIngestUrl}
-                onAddManualDoc={handleAddManualDoc}
-                onExtractDoc={handleExtractDoc}
-                onExtractAllPending={handleExtractAllPending}
-                onDeleteDoc={(docId) =>
-                  updateActiveCase((c) =>
-                    appendAudit(
-                      { ...c, docs: c.docs.filter((d) => d.id !== docId) },
-                      `Removed source document ${docId}`
+            {visitedTabs.has('overview') && activeCase && (
+              <div
+                key={`overview:${activeCase.id}`}
+                className={canonicalTab === 'overview' ? 'block' : 'hidden'}
+              >
+                <OverviewTab
+                  activeCase={activeCase}
+                  cases={cases}
+                  prefs={prefs}
+                  isIngesting={isIngesting}
+                  isExtractingBatch={isExtractingBatch}
+                  isOrchestrating={isOrchestrating}
+                  onUpdatePrefs={updatePrefs}
+                  onSelectCase={(id) => void handleSelectOrReopenCase(id)}
+                  onCreateCase={(title) => handleCreateCase(title)}
+                  onRenameCase={(title) =>
+                    updateActiveCase((c) => appendAudit({ ...c, title }, `Renamed case to "${title}"`))
+                  }
+                  onRequestClearActive={handleRequestClearActive}
+                  onChangeCaseStatus={handleChangeCaseStatus}
+                  onLoadHandoverPreset={handleLoadHandoverPreset}
+                  onUpdateQuestionScope={(question, scope) =>
+                    updateActiveCase((c) =>
+                      appendAudit({ ...c, question, scope }, 'Updated research question and scope')
                     )
-                  )
-                }
-                onToggleSchedule={(enabled, intervalMinutes) =>
-                  updateActiveCase((c) => ({
-                    ...c,
-                    ingestionSchedule: {
-                      enabled,
-                      intervalMinutes,
-                      adapters: c.ingestionSchedule?.adapters || [
-                        'impartial_news',
-                        'academic',
-                        'primary_records',
-                      ],
-                    },
-                  }))
-                }
-              />
+                  }
+                  onRunAutomatedIngestion={handleRunAutomatedIngestion}
+                  onExtractAllPending={handleExtractAllPending}
+                  onStartOrchestration={handleStartOrchestration}
+                  onPauseOrchestration={handlePauseOrchestration}
+                  onResumeOrchestration={handleResumeOrchestration}
+                  onCancelOrchestration={handleCancelOrchestration}
+                  onNavigate={handleNavigate}
+                  onUpdateCase={updateActiveCase}
+                  aiRouterSnapshot={aiRouterSnapshot}
+                  onAiRouterSnapshotChange={setAiRouterSnapshot}
+                />
+              </div>
             )}
 
-            {canonicalTab === 'narrative' && activeCase && (
-              <NarrativeOmissionTab
-                activeCase={activeCase}
-                isAnalyzingCorpus={isAnalyzingCorpus}
-                onRunCorpusAnalysis={handleRunCorpusAnalysis}
-                onRunStatisticalNlp={handleRunStatisticalNlp}
-              />
+            {visitedTabs.has('sources') && activeCase && (
+              <div
+                key={`sources:${activeCase.id}`}
+                className={canonicalTab === 'sources' ? 'block' : 'hidden'}
+              >
+                <SourcesTab
+                  activeCase={activeCase}
+                  isIngesting={isIngesting}
+                  extractingDocId={extractingDocId}
+                  isExtractingBatch={isExtractingBatch}
+                  onRunAutomatedIngestion={handleRunAutomatedIngestion}
+                  onIngestUrl={handleIngestUrl}
+                  onAddManualDoc={handleAddManualDoc}
+                  onExtractDoc={handleExtractDoc}
+                  onExtractAllPending={handleExtractAllPending}
+                  onDeleteDoc={(docId) =>
+                    updateActiveCase((c) =>
+                      appendAudit(
+                        { ...c, docs: c.docs.filter((d) => d.id !== docId) },
+                        `Removed source document ${docId}`
+                      )
+                    )
+                  }
+                  onToggleSchedule={(enabled, intervalMinutes) =>
+                    updateActiveCase((c) => ({
+                      ...c,
+                      ingestionSchedule: {
+                        enabled,
+                        intervalMinutes,
+                        adapters: c.ingestionSchedule?.adapters || [
+                          'impartial_news',
+                          'academic',
+                          'primary_records',
+                        ],
+                      },
+                    }))
+                  }
+                />
+              </div>
             )}
 
-            {canonicalTab === 'evidence' && activeCase && (
-              <EvidenceTab
-                activeCase={activeCase}
-                onAddEntity={handleAddEntity}
-                onAddEdge={handleAddEdge}
-                onTogglePrimaryReviewed={handleTogglePrimaryReviewed}
-                onSetEdgeStatus={handleSetEdgeStatus}
-                onAddSourceOrCounter={handleAddSourceOrCounter}
-                onAdjudicateCounter={handleAdjudicateCounter}
-              />
+            {visitedTabs.has('narrative') && activeCase && (
+              <div
+                key={`narrative:${activeCase.id}`}
+                className={canonicalTab === 'narrative' ? 'block' : 'hidden'}
+              >
+                <NarrativeOmissionTab
+                  activeCase={activeCase}
+                  isAnalyzingCorpus={isAnalyzingCorpus}
+                  onRunCorpusAnalysis={handleRunCorpusAnalysis}
+                  onRunStatisticalNlp={handleRunStatisticalNlp}
+                />
+              </div>
+            )}
+
+            {visitedTabs.has('evidence') && activeCase && (
+              <div
+                key={`evidence:${activeCase.id}`}
+                className={canonicalTab === 'evidence' ? 'block' : 'hidden'}
+              >
+                <EvidenceTab
+                  activeCase={activeCase}
+                  onAddEntity={handleAddEntity}
+                  onAddEdge={handleAddEdge}
+                  onTogglePrimaryReviewed={handleTogglePrimaryReviewed}
+                  onSetEdgeStatus={handleSetEdgeStatus}
+                  onAddSourceOrCounter={handleAddSourceOrCounter}
+                  onAdjudicateCounter={handleAdjudicateCounter}
+                />
+              </div>
             )}
 
             {canonicalTab === 'globe' && activeCase && (
@@ -2267,209 +2456,295 @@ export default function App() {
               </Suspense>
             )}
 
-            {canonicalTab === 'chronology' && activeCase && (
-              <ChronologySqueezeTab
-                activeCase={activeCase}
-                onAddEvent={(ev: Omit<TimelineEvent, 'id' | 'createdAt'>) =>
-                  updateActiveCase((c) =>
-                    appendAudit(
-                      {
-                        ...c,
-                        events: [
-                          ...c.events,
-                          { ...ev, id: 'ev_' + uid(), createdAt: new Date().toISOString() },
-                        ],
-                      },
-                      `Added timeline event: ${ev.title}`
+            {visitedTabs.has('chronology') && activeCase && (
+              <div
+                key={`chronology:${activeCase.id}`}
+                className={canonicalTab === 'chronology' ? 'block' : 'hidden'}
+              >
+                <ChronologySqueezeTab
+                  activeCase={activeCase}
+                  onAddEvent={(ev: Omit<TimelineEvent, 'id' | 'createdAt'>) =>
+                    updateActiveCase((c) =>
+                      appendAudit(
+                        {
+                          ...c,
+                          events: [
+                            ...c.events,
+                            { ...ev, id: 'ev_' + uid(), createdAt: new Date().toISOString() },
+                          ],
+                        },
+                        `Added timeline event: ${ev.title}`
+                      )
                     )
-                  )
-                }
-                onAddSqueeze={(sq: Omit<SqueezeTrace, 'id' | 'createdAt'>) =>
-                  updateActiveCase((c) =>
-                    appendAudit(
-                      {
-                        ...c,
-                        squeeze: [
-                          ...c.squeeze,
-                          { ...sq, id: 'sq_' + uid(), createdAt: new Date().toISOString() },
-                        ],
-                      },
-                      `Saved Squeeze Through trace for ${sq.bill}`
-                    )
-                  )
-                }
-                onUpdatePanoptic={(panoptic) =>
-                  updateActiveCase((c) =>
-                    appendAudit({ ...c, panoptic }, 'Updated PANOPTIC 14-stage dossier')
-                  )
-                }
-              />
-            )}
-
-            {canonicalTab === 'report' && activeCase && (
-              <ReportTab
-                activeCase={activeCase}
-                isGeneratingReport={isGeneratingReport}
-                isCritiquing={isCritiquing}
-                onGenerateReport={handleGenerateReport}
-                onCritiqueReport={handleCritiqueReport}
-                onSaveWorkingNotes={(report) =>
-                  updateActiveCase((c) =>
-                    appendAudit({ ...c, report }, 'Saved working investigative conclusion')
-                  )
-                }
-                onAddKillCondition={(cond) =>
-                  updateActiveCase((c) =>
-                    appendAudit(
-                      { ...c, killConditions: [...c.killConditions, cond] },
-                      'Added falsification kill condition'
-                    )
-                  )
-                }
-                onRemoveKillCondition={(idx) =>
-                  updateActiveCase((c) => ({
-                    ...c,
-                    killConditions: c.killConditions.filter((_, i) => i !== idx),
-                  }))
-                }
-              />
-            )}
-
-            {canonicalTab === 'audit' && (
-              <AuditSchemaTab
-                activeCase={activeCase || placeholderCleanCase}
-                allCases={cases}
-                onImportBackup={handleImportBackup}
-              />
-            )}
-
-            {canonicalTab === 'upgrades' && (
-              <UpgradeDiagnosticsTab
-                activeCase={activeCase || placeholderCleanCase}
-                onIngestPackDocs={(docs, sourceName) =>
-                  updateActiveCase((c) => {
-                    const existingIds = new Set(c.docs.map((d) => d.pubKey || d.id));
-                    const fresh = docs.filter((d) => !existingIds.has(d.pubKey || d.id));
-                    return appendAudit(
-                      { ...c, docs: [...fresh, ...c.docs] },
-                      `JSON Connector "${sourceName}" ingested ${fresh.length} source(s)`
-                    );
-                  })
-                }
-                onApplyTemplatePrompt={(title, prompt) => {
-                  if (!activeCase) {
-                    handleCreateCase(title, prompt);
-                    return;
                   }
-                  updateActiveCase((c) =>
-                    appendAudit(
-                      { ...c, title: c.title || title, question: prompt },
-                      `Applied JSON template "${title}"`
+                  onAddSqueeze={(sq: Omit<SqueezeTrace, 'id' | 'createdAt'>) =>
+                    updateActiveCase((c) =>
+                      appendAudit(
+                        {
+                          ...c,
+                          squeeze: [
+                            ...c.squeeze,
+                            { ...sq, id: 'sq_' + uid(), createdAt: new Date().toISOString() },
+                          ],
+                        },
+                        `Saved Squeeze Through trace for ${sq.bill}`
+                      )
                     )
-                  );
-                }}
-                onApplyUiCustomizer={(custom) =>
-                  updatePrefs((p) => ({
-                    ...p,
-                    customBrandName: custom.appTitle ?? p.customBrandName,
-                    customSubtitle: custom.subtitle ?? p.customSubtitle,
-                    customCoachTip: custom.coachTip ?? p.customCoachTip,
-                    crestBehavior: custom.crestBehavior ?? p.crestBehavior,
-                    interfaceCrests: custom.interfaceCrests ?? p.interfaceCrests,
-                  }))
-                }
-                onRecordAuditNote={(note) =>
-                  updateActiveCase((c) => appendAudit(c, note))
-                }
-                onNavigate={handleNavigate}
-                onOpenCreatorBriefing={() => {
-                  try {
-                    localStorage.setItem('scavenger_creator_mode', '1');
-                  } catch {}
-                  setIsCreatorMode(true);
-                  setCreatorModalOpen(true);
-                }}
-              />
+                  }
+                  onUpdatePanoptic={(panoptic) =>
+                    updateActiveCase((c) =>
+                      appendAudit({ ...c, panoptic }, 'Updated PANOPTIC 14-stage dossier')
+                    )
+                  }
+                />
+              </div>
             )}
 
-            {canonicalTab === 'qr_distribution' && (
-              <QrDistributionTab
-                onNavigate={handleNavigate}
-                onRecordAuditNote={(note) =>
-                  updateActiveCase((c) => appendAudit(c, note))
-                }
-              />
+            {visitedTabs.has('report') && activeCase && (
+              <div
+                key={`report:${activeCase.id}`}
+                className={canonicalTab === 'report' ? 'block' : 'hidden'}
+              >
+                <ReportTab
+                  activeCase={activeCase}
+                  isGeneratingReport={isGeneratingReport}
+                  isCritiquing={isCritiquing}
+                  onGenerateReport={handleGenerateReport}
+                  onCritiqueReport={handleCritiqueReport}
+                  onSaveWorkingNotes={(report) =>
+                    updateActiveCase((c) =>
+                      appendAudit({ ...c, report }, 'Saved working investigative conclusion')
+                    )
+                  }
+                  onAddKillCondition={(cond) =>
+                    updateActiveCase((c) =>
+                      appendAudit(
+                        { ...c, killConditions: [...c.killConditions, cond] },
+                        'Added falsification kill condition'
+                      )
+                    )
+                  }
+                  onRemoveKillCondition={(idx) =>
+                    updateActiveCase((c) => ({
+                      ...c,
+                      killConditions: c.killConditions.filter((_, i) => i !== idx),
+                    }))
+                  }
+                  onRemoveReportVisual={(visualId) =>
+                    updateActiveCase((c) =>
+                      appendAudit(
+                        {
+                          ...c,
+                          reportVisuals: (c.reportVisuals || []).filter((v) => v.id !== visualId),
+                        },
+                        `Removed report visual ${visualId}`
+                      )
+                    )
+                  }
+                  onOpenInPhotoStudio={handleOpenInPhotoStudio}
+                />
+              </div>
             )}
 
-            {canonicalTab === 'apk' && (
-              <HtmlToApkBuilderTab
-                onNavigate={handleNavigate}
-                activeCase={activeCase || placeholderCleanCase}
-                installedPacks={installedPacks}
-                isHeroMinimized={installedPacks.some(
-                  (p) =>
-                    p.enabled !== false &&
-                    p.type === 'ui-customizer' &&
-                    (p.data?.heroMin === true || p.data?.defaultMinimized === true)
-                )}
-                onApplyPack={(pack) => {
-                  if (pack.type === 'ui-customizer') {
+            {visitedTabs.has('audit') && (
+              <div className={canonicalTab === 'audit' ? 'block' : 'hidden'}>
+                <AuditSchemaTab
+                  activeCase={activeCase || placeholderCleanCase}
+                  allCases={cases}
+                  onImportBackup={handleImportBackup}
+                />
+              </div>
+            )}
+
+            {visitedTabs.has('upgrades') && (
+              <div className={canonicalTab === 'upgrades' ? 'block' : 'hidden'}>
+                <UpgradeDiagnosticsTab
+                  activeCase={activeCase || placeholderCleanCase}
+                  initialSubTab={upgradeFocusSubTab}
+                  onSubTabChange={(sub) => setUpgradeFocusSubTab(sub)}
+                  onIngestPackDocs={(docs, sourceName) =>
+                    updateActiveCase((c) => {
+                      const existingIds = new Set(c.docs.map((d) => d.pubKey || d.id));
+                      const fresh = docs.filter((d) => !existingIds.has(d.pubKey || d.id));
+                      return appendAudit(
+                        { ...c, docs: [...fresh, ...c.docs] },
+                        `JSON Connector "${sourceName}" ingested ${fresh.length} source(s)`
+                      );
+                    })
+                  }
+                  onApplyTemplatePrompt={(title, prompt) => {
+                    if (!activeCase) {
+                      handleCreateCase(title, prompt);
+                      return;
+                    }
+                    updateActiveCase((c) =>
+                      appendAudit(
+                        { ...c, title: c.title || title, question: prompt },
+                        `Applied JSON template "${title}"`
+                      )
+                    );
+                  }}
+                  onApplyUiCustomizer={(custom) =>
                     updatePrefs((p) => ({
                       ...p,
-                      customBrandName: pack.data?.appTitle ?? p.customBrandName,
-                      customSubtitle: pack.data?.subtitle ?? p.customSubtitle,
-                      customCoachTip: pack.data?.coachTip ?? p.customCoachTip,
-                      crestBehavior: pack.data?.crestBehavior ?? p.crestBehavior,
-                      interfaceCrests: pack.data?.interfaceCrests ?? p.interfaceCrests,
-                    }));
+                      customBrandName: custom.appTitle ?? p.customBrandName,
+                      customSubtitle: custom.subtitle ?? p.customSubtitle,
+                      customCoachTip: custom.coachTip ?? p.customCoachTip,
+                      crestBehavior: custom.crestBehavior ?? p.crestBehavior,
+                      interfaceCrests: custom.interfaceCrests ?? p.interfaceCrests,
+                    }))
                   }
-                }}
-                onRecordAuditNote={(note) =>
-                  updateActiveCase((c) => appendAudit(c, note))
-                }
-              />
+                  onRecordAuditNote={(note) =>
+                    updateActiveCase((c) => appendAudit(c, note))
+                  }
+                  onNavigate={handleNavigate}
+                  onOpenCreatorBriefing={() => {
+                    try {
+                      localStorage.setItem('scavenger_creator_mode', '1');
+                    } catch {}
+                    setIsCreatorMode(true);
+                    setCreatorModalOpen(true);
+                  }}
+                />
+              </div>
             )}
-            {canonicalTab === 'wit' && activeCase && (
-              <WitEngineTab
-                activeCase={activeCase}
-                onUpdateCase={updateActiveCase}
-                onNavigate={handleNavigate}
-              />
+
+            {visitedTabs.has('qr_distribution') && (
+              <div className={canonicalTab === 'qr_distribution' ? 'block' : 'hidden'}>
+                <QrDistributionTab
+                  onNavigate={handleNavigate}
+                  onRecordAuditNote={(note) =>
+                    updateActiveCase((c) => appendAudit(c, note))
+                  }
+                />
+              </div>
             )}
-            {canonicalTab === 'picture_finder' && activeCase && (
-              <PictureFinderTab
-                activeCase={activeCase}
-                onUpdateCase={updateActiveCase}
-                onNavigate={handleNavigate}
-              />
+
+            {visitedTabs.has('apk') && (
+              <div className={canonicalTab === 'apk' ? 'block' : 'hidden'}>
+                <HtmlToApkBuilderTab
+                  onNavigate={handleNavigate}
+                  activeCase={activeCase || placeholderCleanCase}
+                  installedPacks={installedPacks}
+                  isHeroMinimized={installedPacks.some(
+                    (p) =>
+                      p.enabled !== false &&
+                      p.type === 'ui-customizer' &&
+                      (p.data?.heroMin === true || p.data?.defaultMinimized === true)
+                  )}
+                  onApplyPack={(pack) => {
+                    if (pack.type === 'ui-customizer') {
+                      updatePrefs((p) => ({
+                        ...p,
+                        customBrandName: pack.data?.appTitle ?? p.customBrandName,
+                        customSubtitle: pack.data?.subtitle ?? p.customSubtitle,
+                        customCoachTip: pack.data?.coachTip ?? p.customCoachTip,
+                        crestBehavior: pack.data?.crestBehavior ?? p.crestBehavior,
+                        interfaceCrests: pack.data?.interfaceCrests ?? p.interfaceCrests,
+                      }));
+                    }
+                  }}
+                  onRecordAuditNote={(note) =>
+                    updateActiveCase((c) => appendAudit(c, note))
+                  }
+                />
+              </div>
             )}
-            {canonicalTab === 'photo_studio' && (
-              <PhotoStudioTab
-                activeCase={activeCase || placeholderCleanCase}
-                onUpdateCase={updateActiveCase}
-              />
+
+            {visitedTabs.has('wit') && activeCase && (
+              <div
+                key={`wit:${activeCase.id}`}
+                className={canonicalTab === 'wit' ? 'block' : 'hidden'}
+              >
+                <WitEngineTab
+                  activeCase={activeCase}
+                  onUpdateCase={updateActiveCase}
+                  onNavigate={handleNavigate}
+                />
+              </div>
             )}
-            {canonicalTab === 'audio' && activeCase && (
-              <AudioIntelligenceTab
-                activeCase={activeCase}
-                onUpdateCase={updateActiveCase}
-                onNavigate={handleNavigate}
-              />
+
+            {visitedTabs.has('picture_finder') && activeCase && (
+              <div
+                key={`picture_finder:${activeCase.id}`}
+                className={canonicalTab === 'picture_finder' ? 'block' : 'hidden'}
+              >
+                <PictureFinderTab
+                  activeCase={activeCase}
+                  onUpdateCase={updateActiveCase}
+                  onNavigate={handleNavigate}
+                />
+              </div>
             )}
-            {canonicalTab === 'adre' && (
-              <AdreWorkspaceTab
-                activeCase={activeCase || placeholderCleanCase}
-                onUpdateCase={updateActiveCase}
-              />
+
+            {visitedTabs.has('photo_studio') && (
+              <div className={canonicalTab === 'photo_studio' ? 'block' : 'hidden'}>
+                <PhotoStudioTab
+                  activeCase={activeCase || placeholderCleanCase}
+                  onUpdateCase={updateActiveCase}
+                />
+              </div>
+            )}
+
+            {visitedTabs.has('audio') && activeCase && (
+              <div
+                key={`audio:${activeCase.id}`}
+                className={canonicalTab === 'audio' ? 'block' : 'hidden'}
+              >
+                <AudioIntelligenceTab
+                  activeCase={activeCase}
+                  onUpdateCase={updateActiveCase}
+                  onNavigate={handleNavigate}
+                />
+              </div>
+            )}
+
+            {visitedTabs.has('adre') && (
+              <div className={canonicalTab === 'adre' ? 'block' : 'hidden'}>
+                <AdreWorkspaceTab
+                  activeCase={activeCase || placeholderCleanCase}
+                  initialSubTab={adreSubTab}
+                  onSubTabChange={(sub) => setAdreSubTab(sub)}
+                  onUpdateCase={updateActiveCase}
+                  onOpenInPhotoStudio={handleOpenInPhotoStudio}
+                />
+              </div>
+            )}
+
+            {visitedTabs.has('mesh_portal') && (
+              <div className={canonicalTab === 'mesh_portal' ? 'block' : 'hidden'}>
+                <AscentMeshPortalTab />
+              </div>
+            )}
+
+            {visitedTabs.has('business_retail') && (
+              <div className={canonicalTab === 'business_retail' ? 'block' : 'hidden'}>
+                <BusinessRetailIntelligenceTab
+                  onRecordAuditNote={
+                    activeCase
+                      ? (note) => updateActiveCase((c) => appendAudit(c, note))
+                      : undefined
+                  }
+                />
+              </div>
+            )}
+
+            {visitedTabs.has('tea_room') && (
+              <div className={canonicalTab === 'tea_room' ? 'block' : 'hidden'}>
+                <TeaRoomTab
+                  activeCase={activeCase}
+                  onUpdateCase={updateActiveCase}
+                />
+              </div>
             )}
           </div>
         </main>
 
-        {/* Context-Sensitive Collapsible & Resizable Right Case Inspector */}
+        {/* Context-Sensitive Collapsible & Resizable Right Case Inspector (Desktop >= xl) */}
         {prefs.inspectorOpen && (
           <aside
             style={{ width: prefs.inspectorWidth }}
-            className="hidden xl:flex flex-col shrink-0 bg-[#FFFFFF] dark:bg-[#1E222D] border-l border-[#E2E8F0] dark:border-[#2A2E39] relative"
+            className="hidden xl:flex flex-col shrink-0 sticky top-14 h-[calc(100vh-3.5rem)] bg-[#FFFFFF] dark:bg-[#1E222D] border-l border-[#E2E8F0] dark:border-[#2A2E39] relative"
           >
             <div
               role="separator"
@@ -2492,261 +2767,48 @@ export default function App() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-
-            <div className="p-4 space-y-4 overflow-y-auto text-xs flex-1">
-              <div className="space-y-1.5">
-                <div className="text-[11px] uppercase tracking-wider font-semibold text-slate-400">
-                  Active Engine Context
-                </div>
-                <div className="p-3 rounded-md bg-[#F8FAFC] dark:bg-[#131722] border border-[#E2E8F0] dark:border-[#2A2E39] space-y-1">
-                  <div className="font-semibold text-slate-900 dark:text-white">
-                    {currentOsMeta.label} OS
-                  </div>
-                  <div className="text-slate-500 dark:text-slate-400 leading-relaxed">
-                    {currentOsMeta.summary}
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-[11px] uppercase tracking-wider font-semibold text-slate-400">
-                  {activeCase ? 'Verification Queue' : 'Workspace Status'}
-                </div>
-                {activeCase ? (
-                  <div className="divide-y divide-[#E2E8F0] dark:divide-[#2A2E39] border border-[#E2E8F0] dark:border-[#2A2E39] rounded-md">
-                    <div className="p-2.5 flex items-center justify-between">
-                      <span className="text-slate-600 dark:text-slate-300">Pending extraction</span>
-                      <span className="font-mono-tabular font-semibold">{inspectorMetrics.pendingDocs}</span>
-                    </div>
-                    <div className="p-2.5 flex items-center justify-between">
-                      <span className="text-slate-600 dark:text-slate-300">Approved claims</span>
-                      <span className="font-mono-tabular font-semibold text-emerald-600 dark:text-emerald-400">
-                        {inspectorMetrics.approvedEdges}/{activeCase.edges.length}
-                      </span>
-                    </div>
-                    <div className="p-2.5 flex items-center justify-between">
-                      <span className="text-slate-600 dark:text-slate-300">Unreviewed counter-records</span>
-                      <span
-                        className={`font-mono-tabular font-semibold ${
-                          inspectorMetrics.unreviewedContra > 0
-                            ? 'text-red-600 dark:text-red-400'
-                            : 'text-slate-700 dark:text-slate-200'
-                        }`}
-                      >
-                        {inspectorMetrics.unreviewedContra}
-                      </span>
-                    </div>
-                    <div className="p-2.5 flex items-center justify-between">
-                      <span className="text-slate-600 dark:text-slate-300">Kill conditions</span>
-                      <span className="font-mono-tabular font-semibold">
-                        {activeCase.killConditions.length}
-                      </span>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="p-3 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722] space-y-2">
-                    <div className="font-medium text-slate-900 dark:text-white">
-                      Clean Slate Ready
-                    </div>
-                    <p className="text-slate-500 dark:text-slate-400 leading-relaxed">
-                      No active dossier loaded. Previous investigations remain safely stored in the Permanent Archive ({archivedCasesCount} archived).
-                    </p>
-                    <button
-                      onClick={() => handleNavigate('archive')}
-                      className="w-full py-1.5 px-2.5 text-xs font-semibold rounded border border-[#E2E8F0] dark:border-[#2A2E39] hover:border-[#2962FF]"
-                    >
-                      Open Investigation Archive
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              {activeCase && (
-                <button
-                  type="button"
-                  onClick={handleRequestClearActive}
-                  className="w-full py-2 px-3 border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 font-semibold rounded-md hover:border-[#2962FF] hover:text-[#2962FF] flex items-center justify-center gap-1.5"
-                >
-                  <Archive className="w-3.5 h-3.5" />
-                  <span>CLEAR ACTIVE INVESTIGATION</span>
-                </button>
-              )}
-
-              {activeCase && inspectorMetrics.pendingDocs > 0 && (
-                <button
-                  disabled={isExtractingBatch}
-                  onClick={handleExtractAllPending}
-                  className="w-full py-2 px-3 bg-[#2962FF] text-white font-semibold rounded-md hover:bg-[#1E53E5] disabled:opacity-50"
-                >
-                  {isExtractingBatch
-                    ? 'Extracting...'
-                    : `Extract ${inspectorMetrics.pendingDocs} Pending Source(s)`}
-                </button>
-              )}
-
-              <div className="space-y-1.5">
-                <div className="text-[11px] uppercase tracking-wider font-semibold text-slate-400">
-                  Quick Visualisations
-                </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    onClick={() => handleNavigate('evidence')}
-                    className="p-2 border border-[#E2E8F0] dark:border-[#2A2E39] rounded text-left hover:border-[#2962FF]"
-                  >
-                    Relationship Graph
-                  </button>
-                  <button
-                    onClick={() => handleNavigate('globe')}
-                    className="p-2 border border-[#E2E8F0] dark:border-[#2A2E39] rounded text-left hover:border-[#2962FF]"
-                  >
-                    3D Global Map
-                  </button>
-                  <button
-                    onClick={() => handleNavigate('chronology')}
-                    className="p-2 border border-[#E2E8F0] dark:border-[#2A2E39] rounded text-left hover:border-[#2962FF]"
-                  >
-                    Timeline & Squeeze
-                  </button>
-                  <button
-                    onClick={() => handleNavigate('qr_distribution')}
-                    className="p-2 border border-[#E2E8F0] dark:border-[#2A2E39] rounded text-left hover:border-[#2962FF]"
-                  >
-                    Regenerative QR
-                  </button>
-                </div>
-              </div>
-
-              {prefs.customCoachTip && (
-                <div className="p-3 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722] text-[11px] text-slate-600 dark:text-slate-300">
-                  <strong className="block text-slate-900 dark:text-white mb-0.5">
-                    Custom Guidance Note
-                  </strong>
-                  {prefs.customCoachTip}
-                </div>
-              )}
-            </div>
+            {renderInspectorContent()}
           </aside>
         )}
       </div>
 
-      {/* Mobile Slide-Up Full Ecosystem Drawer (Android-Friendly Thumb Sheet) */}
-      {mobileSheetOpen && (
-        <div className="lg:hidden fixed inset-0 z-40 flex flex-col justify-end bg-black/50 backdrop-blur-xs">
-          <div className="bg-[#FFFFFF] dark:bg-[#1E222D] border-t border-[#E2E8F0] dark:border-[#2A2E39] rounded-t-2xl max-h-[82vh] overflow-y-auto p-4 pb-8 space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="text-sm font-semibold text-slate-900 dark:text-white">
-                  SCAVENGER Ecosystem
-                </div>
-                <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                  Three operating systems · FORAGER · Specialist Engines
-                </div>
+      {/* Mobile & Tablet (< xl) Right Slide-Over Context Inspector Drawer */}
+      {mobileInspectorOpen && (
+        <div
+          className="xl:hidden fixed inset-0 z-50 flex justify-end"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Context Inspector"
+        >
+          <div
+            className="fixed inset-0 bg-black/50 backdrop-blur-xs"
+            onClick={() => setMobileInspectorOpen(false)}
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 w-[min(340px,88vw)] h-full bg-[#FFFFFF] dark:bg-[#1E222D] border-l border-[#E2E8F0] dark:border-[#2A2E39] flex flex-col shadow-2xl">
+            <div className="p-4 border-b border-[#E2E8F0] dark:border-[#2A2E39] flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-semibold text-slate-900 dark:text-white">
+                <Compass className="w-4 h-4 text-[#2962FF]" />
+                <span>Context Inspector</span>
               </div>
               <button
-                onClick={() => setMobileSheetOpen(false)}
-                aria-label="Close drawer"
-                className="p-2 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] min-w-[44px] min-h-[44px] flex items-center justify-center"
+                type="button"
+                onClick={() => setMobileInspectorOpen(false)}
+                aria-label="Close inspector"
+                className="p-2 rounded-lg border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-600 dark:text-slate-300 min-w-[40px] min-h-[40px] flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-
-            <div className="flex items-center gap-2 border border-[#E2E8F0] dark:border-[#2A2E39] rounded-lg p-1 text-xs">
-              <button
-                onClick={() => updatePrefs((p) => ({ ...p, experienceMode: 'guided' }))}
-                className={`flex-1 py-2 rounded-md font-semibold ${
-                  prefs.experienceMode === 'guided'
-                    ? 'bg-[#2962FF] text-white'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                Starter · Guided
-              </button>
-              <button
-                onClick={() => updatePrefs((p) => ({ ...p, experienceMode: 'complete' }))}
-                className={`flex-1 py-2 rounded-md font-semibold ${
-                  prefs.experienceMode === 'complete'
-                    ? 'bg-[#2962FF] text-white'
-                    : 'text-slate-600 dark:text-slate-300'
-                }`}
-              >
-                Complete · All Tools
-              </button>
-            </div>
-
-            <div className="space-y-4">{renderSidebarGroups(true)}</div>
-
-            <div className="pt-3 border-t border-[#E2E8F0] dark:border-[#2A2E39]">
-              <PWAInstallButton />
-            </div>
-          </div>
+            {renderInspectorContent()}
+          </aside>
         </div>
       )}
 
-      {/* Mobile-First 5-Section Bottom Hub Navigation matching Mobile APK #tabs */}
-      <nav
-        aria-label="Mobile thumb navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 h-14 bg-[#FFFFFF]/95 dark:bg-[#1E222D]/95 backdrop-blur border-t border-[#E2E8F0] dark:border-[#2A2E39] grid grid-cols-5"
-      >
-        <button
-          onClick={() => handleNavigate('overview')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium min-h-[44px] ${
-            canonicalTab === 'overview'
-              ? `${currentOsMeta.accentText} font-semibold`
-              : 'text-slate-500 dark:text-slate-400'
-          }`}
-        >
-          <BookOpen className="w-4 h-4" />
-          <span>Workspace</span>
-        </button>
-        <button
-          onClick={() => handleNavigate('sources')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium min-h-[44px] ${
-            canonicalTab === 'sources' || canonicalTab === 'evidence'
-              ? `${currentOsMeta.accentText} font-semibold`
-              : 'text-slate-500 dark:text-slate-400'
-          }`}
-        >
-          <FileSearch className="w-4 h-4" />
-          <span>Investigate</span>
-        </button>
-        <button
-          onClick={() => handleNavigate('narrative')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium min-h-[44px] ${
-            canonicalTab === 'narrative' || canonicalTab === 'wit' || canonicalTab === 'audio'
-              ? `${currentOsMeta.accentText} font-semibold`
-              : 'text-slate-500 dark:text-slate-400'
-          }`}
-        >
-          <Layers className="w-4 h-4" />
-          <span>Intelligence</span>
-        </button>
-        <button
-          onClick={() => handleNavigate('globe')}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium min-h-[44px] ${
-            canonicalTab === 'globe' || canonicalTab === 'chronology' || canonicalTab === 'report'
-              ? `${currentOsMeta.accentText} font-semibold`
-              : 'text-slate-500 dark:text-slate-400'
-          }`}
-        >
-          <Globe className="w-4 h-4" />
-          <span>Visualise</span>
-        </button>
-        <button
-          onClick={() => setMobileSheetOpen(true)}
-          className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium min-h-[44px] ${
-            mobileSheetOpen || canonicalTab === 'apk' || canonicalTab === 'upgrades' || canonicalTab === 'qr_distribution'
-              ? `${currentOsMeta.accentText} font-semibold`
-              : 'text-slate-500 dark:text-slate-400'
-          }`}
-        >
-          <LayoutGrid className="w-4 h-4" />
-          <span>More</span>
-        </button>
-      </nav>
-
       <FloatingPromptBar
         currentTab={canonicalTab}
+        open={jumpOpen}
+        onOpenChange={setJumpOpen}
         onNavigate={handleNavigate}
         onAskOrchestrate={handleStartOrchestration}
         onOpenCreatorBriefing={() => {
@@ -2778,83 +2840,72 @@ export default function App() {
           onConfirmClearAndArchive={handleConfirmClearActive}
         />
       )}
-      {commandOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-black/50 backdrop-blur-xs"
-          onClick={() => setCommandOpen(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-xl bg-white dark:bg-[#1E222D] border border-[#E2E8F0] dark:border-[#2A2E39] rounded-xl shadow-xl overflow-hidden"
-          >
-            <div className="p-3 border-b border-[#E2E8F0] dark:border-[#2A2E39] flex items-center gap-2.5">
-              <Search className="w-4 h-4 text-slate-400 shrink-0" />
-              <input
-                autoFocus
-                value={commandQuery}
-                onChange={(e) => setCommandQuery(e.target.value)}
-                placeholder="Jump to workspace tab, Photo Studio, ADRE, Cross-Domain, or action..."
-                className="flex-1 bg-transparent text-sm text-slate-900 dark:text-white focus:outline-none"
-              />
-              <button
-                type="button"
-                onClick={() => setCommandOpen(false)}
-                className="text-xs px-2 py-1 rounded border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-500"
-              >
-                ESC
-              </button>
-            </div>
-            <div className="max-h-80 overflow-y-auto divide-y divide-[#E2E8F0] dark:divide-[#2A2E39] text-xs">
-              {NAV_GROUPS.flatMap((g) =>
-                g.items.map((item) => ({
-                  id: item.key,
-                  title: item.label,
-                  meta: `${g.title} · ${item.osTag}`,
-                  run: () => handleNavigate(item.key),
-                }))
-              )
-                .concat([
-                  {
-                    id: 'action-theme' as any,
-                    title: darkMode ? 'Switch to Light Mode' : 'Switch to Dark Mode',
-                    meta: 'Workspace Action',
-                    run: () => setDarkMode((d) => !d),
-                  },
-                  ...(activeCase
-                    ? [
-                        {
-                          id: 'action-clear' as any,
-                          title: 'Clear & Archive Active Investigation',
-                          meta: 'Lifecycle Action',
-                          run: () => handleRequestClearActive(),
-                        },
-                      ]
-                    : []),
-                ])
-                .filter((cmd) => {
-                  const q = commandQuery.trim().toLowerCase();
-                  if (!q) return true;
-                  return cmd.title.toLowerCase().includes(q) || cmd.meta.toLowerCase().includes(q);
-                })
-                .map((cmd) => (
-                  <button
-                    key={cmd.id}
-                    type="button"
-                    onClick={() => {
-                      cmd.run();
-                      setCommandOpen(false);
-                    }}
-                    className="w-full px-4 py-2.5 flex items-center justify-between text-left hover:bg-slate-50 dark:hover:bg-[#131722]"
-                  >
-                    <span className="font-medium text-slate-900 dark:text-slate-100">{cmd.title}</span>
-                    <span className="text-[11px] text-slate-500 dark:text-slate-400">{cmd.meta}</span>
-                  </button>
-                ))}
-            </div>
-          </div>
-        </div>
-      )}
-      <OfflineIndicator />
+      <QuickFindModal
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        navGroups={QUICK_FIND_NAV_GROUPS}
+        cases={cases}
+        activeCase={activeCase}
+        installedPacks={installedPacks}
+        darkMode={darkMode}
+        onNavigate={(targetTab, opts) => {
+          if (targetTab !== 'upgrades' && !opts?.upgradeSubTab) {
+            setUpgradeFocusSubTab(undefined);
+          }
+          handleNavigate(targetTab, opts);
+        }}
+        onSelectCase={(caseId) => setActiveId(caseId)}
+        onToggleTheme={() => setDarkMode((d) => !d)}
+        onRequestClearActive={() => handleRequestClearActive()}
+        onTriggerBuuUpdater={() => {
+          handleNavigate('upgrades', { upgradeSubTab: 'buu_updater' });
+        }}
+      />
+      <ShareModal
+        open={shareModalOpen}
+        onClose={() => setShareModalOpen(false)}
+        activeCase={activeCase}
+        onImportCaseJson={(jsonStr) => {
+          try {
+            const parsed = JSON.parse(jsonStr) as InvestigationCase;
+            if (!parsed.id || !parsed.title) {
+              throw new Error('Invalid investigation JSON structure.');
+            }
+            const normalized = normalizeInvestigationCase(parsed);
+            setCases((prev) => {
+              const existingIndex = prev.findIndex((c) => c.id === normalized.id);
+              if (existingIndex >= 0) {
+                const next = [...prev];
+                next[existingIndex] = normalized;
+                return next;
+              }
+              return [normalized, ...prev];
+            });
+            setActiveId(normalized.id);
+            setTab('overview');
+          } catch (err: any) {
+            throw new Error(err?.message || 'Failed to parse case JSON.');
+          }
+        }}
+        onNavigate={handleNavigate}
+      />
+      <UserProfileModal
+        open={profileModalOpen}
+        onClose={() => setProfileModalOpen(false)}
+        onResetToCleanSlate={handleRequestClearActive}
+      />
+      <InteractiveGuideWidget
+        open={guideOpen}
+        onOpenChange={setGuideOpen}
+        onProgressChange={setGuideProgress}
+        onGoToDestination={(dest) => {
+          handleNavigate(dest.tab, {
+            ascentSection: dest.ascentSection,
+            adreSubTab: dest.adreSubTab,
+            upgradeSubTab: dest.upgradeSubTab,
+          });
+        }}
+      />
     </div>
   );
 }

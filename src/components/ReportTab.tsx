@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Download, FileText, Loader2, Plus, ShieldCheck } from 'lucide-react';
+import { Camera, Download, FileText, Loader2, Plus, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
 import type { InvestigationCase } from '../types/investigation.ts';
+import type { StudioHandoffPayload } from './ChatImageAttachmentCard.tsx';
 
 interface ReportTabProps {
   activeCase: InvestigationCase;
@@ -11,6 +12,8 @@ interface ReportTabProps {
   onSaveWorkingNotes: (notes: string) => void;
   onAddKillCondition: (condition: string) => void;
   onRemoveKillCondition: (idx: number) => void;
+  onRemoveReportVisual?: (visualId: string) => void;
+  onOpenInPhotoStudio?: (handoff: StudioHandoffPayload) => void;
 }
 
 export const ReportTab: React.FC<ReportTabProps> = ({
@@ -22,6 +25,8 @@ export const ReportTab: React.FC<ReportTabProps> = ({
   onSaveWorkingNotes,
   onAddKillCondition,
   onRemoveKillCondition,
+  onRemoveReportVisual,
+  onOpenInPhotoStudio,
 }) => {
   const [notesDraft, setNotesDraft] = useState(activeCase.report);
   const [killDraft, setKillDraft] = useState('');
@@ -34,6 +39,7 @@ export const ReportTab: React.FC<ReportTabProps> = ({
   const report = activeCase.structuredReport;
   const consolidated = activeCase.orchestration?.consolidatedReport;
   const critique = activeCase.critique;
+  const reportVisuals = Array.isArray(activeCase.reportVisuals) ? activeCase.reportVisuals : [];
 
   const handleDownloadMarkdown = () => {
     let md =
@@ -59,6 +65,18 @@ export const ReportTab: React.FC<ReportTabProps> = ({
         ),
       ];
       md += '\n' + compLines.join('\n');
+    }
+
+    if (reportVisuals.length > 0) {
+      const visLines = [
+        '',
+        '## Inserted Visuals & Diagrams (Synthetic / Non-Evidentiary)',
+        ...reportVisuals.map(
+          (v) =>
+            `### ${v.title}\n- Origin: ${v.origin} (${v.providerLabel}) · SHA-256: \`${v.sha256}\`\n- Notice: ${v.syntheticWarning}\n- Caption: ${v.caption}\n- Asset Path: ${v.url}`
+        ),
+      ];
+      md += '\n' + visLines.join('\n');
     }
 
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
@@ -616,6 +634,86 @@ export const ReportTab: React.FC<ReportTabProps> = ({
             </aside>
           </div>
         </article>
+      )}
+
+      {/* Inserted Visuals & Diagrams Section (Always Non-Evidentiary) */}
+      {reportVisuals.length > 0 && (
+        <section className="p-6 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-base font-semibold text-stone-900 dark:text-zinc-100">
+                Inserted Visuals &amp; Diagrams ({reportVisuals.length})
+              </h3>
+              <p className="text-xs text-stone-500 dark:text-zinc-400">
+                Synthetic / AI-generated illustrations &amp; diagrams inserted from chat or Photo Studio. Never treated as primary evidence of real-world events or identities.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {reportVisuals.map((vis) => (
+              <div
+                key={vis.id}
+                className="rounded-lg border border-stone-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 p-3.5 space-y-2.5 text-xs"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                    <ShieldAlert className="w-3 h-3" /> SYNTHETIC / NOT EVIDENCE
+                  </span>
+                  <span className="font-mono-tabular text-[10px] text-stone-500 dark:text-zinc-400">
+                    {vis.providerLabel} · SHA {vis.sha256.slice(0, 10)}
+                  </span>
+                </div>
+
+                <div className="h-52 rounded border border-stone-300 dark:border-zinc-800 bg-[#0B0E14] flex items-center justify-center overflow-hidden">
+                  <img
+                    src={vis.url}
+                    alt={vis.title}
+                    className="max-h-full max-w-full object-contain"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <div className="font-semibold text-stone-900 dark:text-zinc-100">{vis.title}</div>
+                  <div className="text-stone-600 dark:text-zinc-300">{vis.caption}</div>
+                  <div className="text-[11px] text-amber-800 dark:text-amber-300">
+                    {vis.syntheticWarning}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-stone-200 dark:border-zinc-800">
+                  {onOpenInPhotoStudio && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenInPhotoStudio({
+                          url: vis.url,
+                          assetId: vis.assetId,
+                          title: vis.title,
+                          prompt: vis.caption,
+                          sha256: vis.sha256,
+                          origin: vis.origin,
+                        })
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-stone-300 dark:border-zinc-700 hover:bg-stone-100 dark:hover:bg-zinc-800"
+                    >
+                      <Camera className="w-3 h-3" /> Open in Photo Studio
+                    </button>
+                  )}
+                  {onRemoveReportVisual && (
+                    <button
+                      type="button"
+                      onClick={() => onRemoveReportVisual(vis.id)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-200 dark:border-red-900/50 text-red-700 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/30"
+                    >
+                      <Trash2 className="w-3 h-3" /> Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* Working Notes, Critique & Kill Conditions */}

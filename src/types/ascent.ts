@@ -55,9 +55,11 @@ export interface InstrumentDescriptor {
   symbol: string;
   displayName: string;
   yahooTicker: string;
-  assetClass: 'commodity' | 'index' | 'fx' | 'custom';
+  assetClass: 'commodity' | 'index' | 'fx' | 'synthetic' | 'custom';
   pipSize: number;
   correlatedPair?: string;
+  derivSymbol?: string;
+  is24x7?: boolean;
 }
 
 export interface MarketFeedResult {
@@ -541,6 +543,10 @@ export interface AscentAssistantMessage {
   };
   executionStatus?: AscentCommandExecutionStatus;
   dataFreshness?: AscentDataFreshness;
+  imageAttachment?: import('./media.ts').ChatImageAttachment;
+  imageIntent?: import('./media.ts').ImageIntentKind;
+  imageUnavailableReason?: string;
+  referenceAssetId?: string;
   structuredPayload?: {
     title: string;
     routine?: string;

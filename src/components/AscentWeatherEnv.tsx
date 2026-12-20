@@ -612,8 +612,8 @@ export const AscentWeatherEnv: React.FC<Props> = ({ state, activeSection, onStat
               </div>
             ) : (
               <div className="divide-y divide-[#E2E8F0] dark:divide-[#2A2E39] max-h-96 overflow-y-auto text-xs">
-                {filteredEvents.map((ev) => (
-                  <div key={ev.id} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
+                {filteredEvents.map((ev, idx) => (
+                  <div key={`${ev.id}::${ev.occurredAt}::${idx}`} className="py-2.5 flex flex-wrap items-center justify-between gap-2">
                     <div className="space-y-0.5">
                       <div className="font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
                         <Waves className="w-3.5 h-3.5 text-[#D97706]" />
@@ -698,7 +698,7 @@ const HazardWorldMap: React.FC<{
         />
         {events
           .filter((e) => typeof e.lat === 'number' && typeof e.lon === 'number')
-          .map((ev) => {
+          .map((ev, idx) => {
             const p = proj(ev.lat as number, ev.lon as number);
             const fill =
               ev.severity === 'critical'
@@ -710,7 +710,7 @@ const HazardWorldMap: React.FC<{
                 : '#089981';
             const sel = ev.id === selectedId;
             return (
-              <g key={ev.id} onClick={() => onSelect(ev)} className="cursor-pointer">
+              <g key={`${ev.id}::${ev.occurredAt}::${idx}`} onClick={() => onSelect(ev)} className="cursor-pointer">
                 <circle cx={p.x} cy={p.y} r={sel ? 8 : 5} fill={fill} fillOpacity={0.25} />
                 <circle cx={p.x} cy={p.y} r={sel ? 4.5 : 3} fill={fill} stroke="#FFFFFF" strokeWidth="1" />
               </g>

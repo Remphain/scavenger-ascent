@@ -1,14 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookmarkPlus,
   Camera,
   Check,
+  CheckCircle2,
   Copy,
   Download,
   Eye,
   EyeOff,
+  FilePlus2,
   FlipHorizontal,
+  Image as ImageIcon,
   Layers as LayersIcon,
+  Loader2,
   Redo2,
+  RefreshCw,
   RotateCw,
   Scissors,
   ShieldAlert,
@@ -17,9 +23,26 @@ import {
   Trash2,
   Undo2,
   Upload,
+  Wand2,
 } from 'lucide-react';
 import type { InvestigationCase } from '../types/investigation.ts';
-import { fetchPictureProxyApi } from '../lib/api.ts';
+import type {
+  GeneratedImageKind,
+  ImageServiceSnapshot,
+  MediaAsset,
+  ReportVisualEntry,
+} from '../types/media.ts';
+import {
+  fetchImageServiceStatusApi,
+  fetchMediaAssetsApi,
+  fetchPictureProxyApi,
+  generateMediaAssetApi,
+  probeImageAdapterApi,
+  updateImageAdapterApi,
+  updateImagePolicyApi,
+  updateMediaAssetApi,
+  uploadMediaReferenceApi,
+} from '../lib/api.ts';
 import { uid } from '../lib/scav.ts';
 
 interface PhotoStudioTabProps {
@@ -500,7 +523,7 @@ function blurCanvas(src: HTMLCanvasElement, W: number, H: number, r: number): HT
 }
 
 export const PhotoStudioTab: React.FC<PhotoStudioTabProps> = ({ activeCase, onUpdateCase }) => {
-  const [mode, setMode] = useState<'develop' | 'layers'>('develop');
+  const [mode, setMode] = useState<'develop' | 'layers' | 'ai_generator'>('develop');
   const [imgBitmap, setImgBitmap] = useState<ImageBitmap | null>(null);
   const [imgName, setImgName] = useState('photo');
   const [origHash, setOrigHash] = useState('');
@@ -509,13 +532,27 @@ export const PhotoStudioTab: React.FC<PhotoStudioTabProps> = ({ activeCase, onUp
     url?: string;
     provenance?: string;
     title?: string;
+    assetId?: string;
+    origin?: string;
   } | null>(null);
   const [statusMsg, setStatusMsg] = useState(
-    'Load an image from your device or Picture Finder. Your original file is never modified.'
+    'Load an image from your device, Picture Finder, or Shared AI Media Library. Your original file is never modified.'
   );
   const [settings, setSettings] = useState<DevelopSettings>(() => cloneSettings(DEFAULT_SETTINGS));
   const [clipboardSettings, setClipboardSettings] = useState<DevelopSettings | null>(null);
   const [compareOriginal, setCompareOriginal] = useState(false);
+
+  // Shared AI Generator & Media Library State
+  const [imageStatus, setImageStatus] = useState<ImageServiceSnapshot | null>(null);
+  const [libraryAssets, setLibraryAssets] = useState<MediaAsset[]>([]);
+  const [aiPrompt, setAiPrompt] = useState('');
+  const [aiKind, setAiKind] = useState<GeneratedImageKind>('illustration');
+  const [aiAspect, setAiAspect] = useState<'1:1' | '16:9' | '4:3' | '3:4' | '9:16'>('16:9');
+  const [aiRefAssetId, setAiRefAssetId] = useState('');
+  const [aiRefAuthorized, setAiRefAuthorized] = useState(false);
+  const [isGeneratingAi, setIsGeneratingAi] = useState(false);
+  const [probingAdapterId, setProbingAdapterId] = useState<string | null>(null);
+  const [aiNotice, setAiNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   // History
   const [devHistory, setDevHistory] = useState<HistoryEntry[]>([]);
@@ -593,16 +630,82 @@ export const PhotoStudioTab: React.FC<PhotoStudioTabProps> = ({ activeCase, onUp
     [devHistIdx]
   );
 
+  const refreshSharedMedia = useCallback(async () => {
+    try {
+      const [statusRes, assetsRes] = await Promise.all([
+        fetchImageServiceStatusApi(),
+        fetchMediaAssetsApi(),
+      ]);
+      setImageStatus(statusRes);
+      setLibraryAssets(assetsRes.assets || []);
+    } catch {
+      // Non-fatal if media endpoint temporarily unavailable
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshSharedMedia();
+    const onUpdated = () => {
+      void refreshSharedMedia();
+    };
+    window.addEventListener('scavenger-media-updated', onUpdated);
+    return () => window.removeEventListener('scavenger-media-updated', onUpdated);
+  }, [refreshSharedMedia]);
+
+  const rasterizeSvgBlobToPng = async (svgBlob: Blob): Promise<Blob> => {
+    const objUrl = URL.createObjectURL(svgBlob);
+    try {
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Could not decode SVG visual into bitmap.'));
+        el.src = objUrl;
+      });
+      const w = img.naturalWidth > 0 ? img.naturalWidth : 1024;
+      const h = img.naturalHeight > 0 ? img.naturalHeight : 768;
+      const cv = makeCanvas(w, h);
+      const ctx = cv.getContext('2d');
+      if (!ctx) throw new Error('Canvas 2D context unavailable.');
+      ctx.drawImage(img, 0, 0, w, h);
+      const pngBlob = await new Promise<Blob | null>((resolve) =>
+        cv.toBlob((b) => resolve(b), 'image/png', 0.95)
+      );
+      if (!pngBlob) throw new Error('Failed converting SVG visual to PNG canvas.');
+      return pngBlob;
+    } finally {
+      URL.revokeObjectURL(objUrl);
+    }
+  };
+
   const loadBlobIntoStudio = useCallback(
     async (
       blob: Blob,
       name: string,
-      imgMeta: { source?: string; url?: string; provenance?: string; title?: string } | null
+      imgMeta: {
+        source?: string;
+        url?: string;
+        provenance?: string;
+        title?: string;
+        assetId?: string;
+        origin?: string;
+      } | null
     ) => {
       try {
-        const buf = await blob.arrayBuffer();
-        const hash = await sha256Buffer(buf);
-        const bmp = await createImageBitmap(new Blob([buf], { type: blob.type || 'image/jpeg' }));
+        const origBuf = await blob.arrayBuffer();
+        const hash = await sha256Buffer(origBuf);
+        let decodeBlob = new Blob([origBuf], { type: blob.type || 'image/jpeg' });
+        let bmp: ImageBitmap;
+        if ((blob.type || '').toLowerCase().includes('svg')) {
+          decodeBlob = await rasterizeSvgBlobToPng(decodeBlob);
+          bmp = await createImageBitmap(decodeBlob);
+        } else {
+          try {
+            bmp = await createImageBitmap(decodeBlob);
+          } catch {
+            decodeBlob = await rasterizeSvgBlobToPng(decodeBlob);
+            bmp = await createImageBitmap(decodeBlob);
+          }
+        }
         const restored = savedSettingsMap[hash]
           ? { ...cloneSettings(DEFAULT_SETTINGS), ...cloneSettings(savedSettingsMap[hash]) }
           : cloneSettings(DEFAULT_SETTINGS);
@@ -615,7 +718,9 @@ export const PhotoStudioTab: React.FC<PhotoStudioTabProps> = ({ activeCase, onUp
         setDevHistIdx(0);
         setCompareOriginal(false);
         setMode('develop');
-        setStatusMsg(`Loaded "${name}" (${bmp.width}×${bmp.height}px · SHA-256 ${hash.slice(0, 12)}…). Original untouched.`);
+        setStatusMsg(
+          `Loaded "${name}" (${bmp.width}×${bmp.height}px · SHA-256 ${hash.slice(0, 12)}…). Original untouched.`
+        );
       } catch (err: any) {
         setStatusMsg(`Failed to decode image: ${err?.message || String(err)}`);
       }
@@ -624,42 +729,192 @@ export const PhotoStudioTab: React.FC<PhotoStudioTabProps> = ({ activeCase, onUp
   );
 
   const loadFromPictureUrl = useCallback(
-    async (pic: { title?: string; url: string; sourceUrl?: string; provenance?: string }) => {
-      setStatusMsg(`Proxying "${pic.title || 'Picture'}" into non-tainted canvas buffer…`);
+    async (pic: {
+      title?: string;
+      url: string;
+      sourceUrl?: string;
+      provenance?: string;
+      assetId?: string;
+      origin?: string;
+      prompt?: string;
+    }) => {
+      setStatusMsg(`Loading "${pic.title || 'Image'}" into Photo Studio canvas buffer…`);
       try {
-        const proxied = await fetchPictureProxyApi(pic.url);
-        const blobRes = await fetch(proxied.dataUrl);
-        const blob = await blobRes.blob();
-        await loadBlobIntoStudio(blob, pic.title || 'picture-finder-image', {
+        let blob: Blob;
+        if (pic.url.startsWith('/api/') || pic.url.startsWith('data:') || pic.url.startsWith('blob:')) {
+          const directRes = await fetch(pic.url);
+          if (!directRes.ok) throw new Error(`HTTP ${directRes.status}`);
+          blob = await directRes.blob();
+        } else {
+          const proxied = await fetchPictureProxyApi(pic.url);
+          const blobRes = await fetch(proxied.dataUrl);
+          blob = await blobRes.blob();
+        }
+        await loadBlobIntoStudio(blob, pic.title || 'studio-image', {
           source: pic.sourceUrl || pic.url,
           url: pic.url,
-          provenance: pic.provenance,
+          provenance:
+            pic.provenance ||
+            (pic.origin ? `Shared Media Asset (${pic.origin})` : undefined),
           title: pic.title,
+          assetId: pic.assetId,
+          origin: pic.origin,
         });
       } catch (err: any) {
         setStatusMsg(
-          `Could not proxy image (${err?.message || 'error'}). Download the image from its source link and open it via device upload.`
+          `Could not load image (${err?.message || 'error'}). Download the image from its source link and open it via device upload.`
         );
       }
     },
     [loadBlobIntoStudio]
   );
 
-  // Pick up Picture Finder handoff automatically on mount
+  // Pick up Picture Finder / Chat handoff on mount AND whenever handoff event fires while mounted
   useEffect(() => {
+    const consumeHandoff = (parsed: any) => {
+      if (parsed?.url) {
+        void loadFromPictureUrl(parsed);
+      }
+    };
     try {
       const raw = sessionStorage.getItem('scavenger_studio_handoff');
       if (raw) {
         sessionStorage.removeItem('scavenger_studio_handoff');
-        const parsed = JSON.parse(raw);
-        if (parsed?.url) {
-          void loadFromPictureUrl(parsed);
-        }
+        consumeHandoff(JSON.parse(raw));
       }
     } catch {
       // Ignore
     }
+    const onHandoff = (ev: Event) => {
+      const detail = (ev as CustomEvent).detail;
+      try {
+        sessionStorage.removeItem('scavenger_studio_handoff');
+      } catch {
+        // Ignore
+      }
+      if (detail?.url) {
+        consumeHandoff(detail);
+      }
+    };
+    window.addEventListener('scavenger-studio-handoff', onHandoff);
+    return () => window.removeEventListener('scavenger-studio-handoff', onHandoff);
   }, [loadFromPictureUrl]);
+
+  const handleGenerateStudioImage = async () => {
+    const prompt = aiPrompt.trim();
+    if (!prompt || isGeneratingAi) return;
+    setIsGeneratingAi(true);
+    setAiNotice(null);
+    try {
+      const res = await generateMediaAssetApi({
+        prompt,
+        kind: aiKind,
+        aspectRatio: aiAspect,
+        sourceContext: 'ai_generator',
+        caseId: activeCase?.id,
+        caseTitle: activeCase?.title,
+        referenceAssetId: aiRefAssetId || undefined,
+        referenceAuthorized: aiRefAuthorized,
+      });
+      if (!res.ok) {
+        setAiNotice({
+          ok: false,
+          text: `${res.error} ${res.availabilityDetail}`,
+        });
+      } else {
+        setAiNotice({
+          ok: true,
+          text: `Generated "${res.asset.title}" via ${res.asset.providerLabel} (${res.asset.model}). Saved to Shared Media Library.`,
+        });
+        await refreshSharedMedia();
+        window.dispatchEvent(new CustomEvent('scavenger-media-updated'));
+      }
+    } catch (err: any) {
+      setAiNotice({
+        ok: false,
+        text: err?.message || 'Image generation failed.',
+      });
+    } finally {
+      setIsGeneratingAi(false);
+    }
+  };
+
+  const handleUploadStudioReference = async (file: File) => {
+    if (!file.type.startsWith('image/')) {
+      setAiNotice({ ok: false, text: 'Please select a PNG, JPEG, or WebP image file.' });
+      return;
+    }
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read image.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await uploadMediaReferenceApi({
+        name: file.name,
+        dataUrl,
+        caseId: activeCase?.id,
+        caseTitle: activeCase?.title,
+        sourceContext: 'photo_studio',
+        authorized: aiRefAuthorized,
+      });
+      setAiRefAssetId(res.asset.id);
+      setAiNotice({
+        ok: true,
+        text: `Reference "${res.asset.title}" added to Shared Media Library.`,
+      });
+      await refreshSharedMedia();
+      window.dispatchEvent(new CustomEvent('scavenger-media-updated'));
+    } catch (err: any) {
+      setAiNotice({ ok: false, text: err?.message || 'Could not upload reference.' });
+    }
+  };
+
+  const handleInsertAssetToReport = async (asset: MediaAsset) => {
+    try {
+      await updateMediaAssetApi(asset.id, {
+        insertedIntoReport: true,
+        savedToProject: true,
+        caseId: activeCase?.id,
+        caseTitle: activeCase?.title,
+      });
+      onUpdateCase((c) => {
+        const existing = Array.isArray(c.reportVisuals) ? c.reportVisuals : [];
+        if (existing.some((v) => v.assetId === asset.id)) return c;
+        const entry: ReportVisualEntry = {
+          id: `vis_${uid()}`,
+          assetId: asset.id,
+          title: asset.title,
+          caption: asset.prompt,
+          url: asset.url,
+          kind: asset.kind,
+          origin: asset.origin,
+          providerLabel: `${asset.providerLabel} (${asset.model})`,
+          sha256: asset.sha256,
+          syntheticWarning: asset.syntheticWarning,
+          insertedAt: new Date().toISOString(),
+          sourceContext: asset.sourceContext,
+        };
+        return {
+          ...c,
+          reportVisuals: [...existing, entry],
+          audit: [
+            {
+              at: new Date().toISOString(),
+              s: `[Photo Studio / AI Library] Inserted visual "${asset.title}" (${asset.id}) into Report.`,
+            },
+            ...c.audit,
+          ],
+        };
+      });
+      setAiNotice({ ok: true, text: `Inserted "${asset.title}" into current case Report.` });
+      await refreshSharedMedia();
+      window.dispatchEvent(new CustomEvent('scavenger-media-updated'));
+    } catch (err: any) {
+      setAiNotice({ ok: false, text: err?.message || 'Failed to insert into report.' });
+    }
+  };
 
   const renderDevelopedCanvas = useCallback(
     (maxDim: number, rawSettings?: DevelopSettings) => {
@@ -1251,6 +1506,21 @@ export const PhotoStudioTab: React.FC<PhotoStudioTabProps> = ({ activeCase, onUp
               <LayersIcon className="w-3.5 h-3.5 inline mr-1.5" />
               Layers ({layers.length})
             </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('ai_generator');
+                void refreshSharedMedia();
+              }}
+              className={`px-3 py-1.5 text-xs font-semibold rounded-md border ${
+                mode === 'ai_generator'
+                  ? 'bg-stone-900 dark:bg-blue-600 text-white border-stone-900 dark:border-blue-600'
+                  : 'border-stone-300 dark:border-[#2A2E39] text-stone-700 dark:text-[#CBD5E1]'
+              }`}
+            >
+              <Wand2 className="w-3.5 h-3.5 inline mr-1.5" />
+              AI Generator &amp; Library ({libraryAssets.length})
+            </button>
           </div>
         </div>
 
@@ -1258,7 +1528,7 @@ export const PhotoStudioTab: React.FC<PhotoStudioTabProps> = ({ activeCase, onUp
         <div className="p-3 rounded-md border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
           <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
           <span>
-            <strong>Evidentiary Integrity:</strong> Your original image file is never altered. Every export computes a new SHA-256 hash linked to the original hash and logs exact edits into the case audit trail. An edited photograph is never treated as raw primary evidence.
+            <strong>Evidentiary Integrity:</strong> Original uploads are never altered. AI-generated and edited assets are permanently marked synthetic/non-evidentiary with SHA-256 provenance tracking.
           </span>
         </div>
 
@@ -1288,7 +1558,391 @@ export const PhotoStudioTab: React.FC<PhotoStudioTabProps> = ({ activeCase, onUp
         </div>
       </section>
 
-      {/* Main Studio Workspace */}
+      {/* AI Generator & Shared Media Library Mode */}
+      {mode === 'ai_generator' ? (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
+            {/* Shared AI Image Generator Form */}
+            <section className="xl:col-span-6 p-5 bg-white dark:bg-[#1E222D] border border-stone-200 dark:border-[#2A2E39] rounded-lg space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-stone-900 dark:text-[#D1D4DC] flex items-center gap-1.5">
+                  <Sparkles className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  Shared AI Image Generator
+                </h3>
+                <span
+                  className={`text-[11px] font-medium px-2 py-0.5 rounded border ${
+                    imageStatus && imageStatus.readyAdapterCount > 0
+                      ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300'
+                      : 'border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300'
+                  }`}
+                >
+                  {imageStatus
+                    ? `${imageStatus.readyAdapterCount} ready adapter(s)`
+                    : 'Checking adapters...'}
+                </span>
+              </div>
+
+              <div className="space-y-3 text-xs">
+                <div>
+                  <label className="block font-medium text-stone-600 dark:text-[#94A3B8] mb-1">
+                    Visual Description / Prompt
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={aiPrompt}
+                    onChange={(e) => setAiPrompt(e.target.value)}
+                    placeholder="Describe the illustration, conceptual diagram, timeline graphic, or visual to create..."
+                    className="w-full px-3 py-2 bg-stone-50 dark:bg-[#131722] border border-stone-300 dark:border-[#2A2E39] rounded-md text-stone-900 dark:text-[#E2E8F0]"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-medium text-stone-600 dark:text-[#94A3B8] mb-1">
+                      Visual Kind
+                    </label>
+                    <select
+                      value={aiKind}
+                      onChange={(e) => setAiKind(e.target.value as GeneratedImageKind)}
+                      className="w-full px-2.5 py-2 bg-stone-50 dark:bg-[#131722] border border-stone-300 dark:border-[#2A2E39] rounded-md"
+                    >
+                      <option value="illustration">Illustration</option>
+                      <option value="diagram">Diagram / Architecture</option>
+                      <option value="report_visual">Report Visual</option>
+                      <option value="artwork">Editorial Artwork</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-medium text-stone-600 dark:text-[#94A3B8] mb-1">
+                      Aspect Ratio
+                    </label>
+                    <select
+                      value={aiAspect}
+                      onChange={(e) =>
+                        setAiAspect(e.target.value as '1:1' | '16:9' | '4:3' | '3:4' | '9:16')
+                      }
+                      className="w-full px-2.5 py-2 bg-stone-50 dark:bg-[#131722] border border-stone-300 dark:border-[#2A2E39] rounded-md"
+                    >
+                      <option value="16:9">16:9 (Widescreen Report)</option>
+                      <option value="4:3">4:3 (Editorial Diagram)</option>
+                      <option value="1:1">1:1 (Square)</option>
+                      <option value="3:4">3:4 (Portrait)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-md border border-stone-200 dark:border-[#2A2E39] bg-stone-50 dark:bg-[#131722] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-medium text-stone-700 dark:text-[#CBD5E1]">
+                      Optional Reference / Edit Source
+                    </span>
+                    <label className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-stone-300 dark:border-[#2A2E39] bg-white dark:bg-[#1E222D] cursor-pointer hover:bg-stone-100 dark:hover:bg-[#262B38]">
+                      <Upload className="w-3 h-3" />
+                      Upload Reference
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handleUploadStudioReference(f);
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
+
+                  <select
+                    value={aiRefAssetId}
+                    onChange={(e) => setAiRefAssetId(e.target.value)}
+                    className="w-full px-2.5 py-1.5 bg-white dark:bg-[#1E222D] border border-stone-300 dark:border-[#2A2E39] rounded"
+                  >
+                    <option value="">None (generate fresh visual)</option>
+                    {libraryAssets.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.title} ({a.origin === 'uploaded_reference' ? 'Ref' : 'Gen'})
+                      </option>
+                    ))}
+                  </select>
+
+                  <label className="inline-flex items-center gap-1.5 cursor-pointer text-stone-700 dark:text-[#CBD5E1]">
+                    <input
+                      type="checkbox"
+                      checked={aiRefAuthorized}
+                      onChange={(e) => setAiRefAuthorized(e.target.checked)}
+                    />
+                    <span>Authorise reference image for AI transformation</span>
+                  </label>
+                </div>
+
+                {aiNotice && (
+                  <div
+                    className={`p-3 rounded-md border text-xs ${
+                      aiNotice.ok
+                        ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-200'
+                        : 'border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200'
+                    }`}
+                  >
+                    {aiNotice.text}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  disabled={isGeneratingAi || !aiPrompt.trim()}
+                  onClick={() => void handleGenerateStudioImage()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-blue-700 text-white rounded-md hover:bg-blue-800 disabled:opacity-50"
+                >
+                  {isGeneratingAi ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Wand2 className="w-3.5 h-3.5" />
+                  )}
+                  {isGeneratingAi ? 'Generating Visual...' : 'Generate Visual into Shared Library'}
+                </button>
+              </div>
+            </section>
+
+            {/* Provider Independence & Adapter Governance */}
+            <section className="xl:col-span-6 p-5 bg-white dark:bg-[#1E222D] border border-stone-200 dark:border-[#2A2E39] rounded-lg space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-stone-900 dark:text-[#D1D4DC]">
+                  Image Provider Adapters &amp; Routing
+                </h3>
+                {imageStatus && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-stone-500 dark:text-[#94A3B8]">Policy:</span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const next = await updateImagePolicyApi({
+                          mode: imageStatus.policy.mode === 'auto' ? 'manual' : 'auto',
+                        });
+                        setImageStatus(next);
+                      }}
+                      className="px-2.5 py-1 rounded border border-stone-300 dark:border-[#2A2E39] font-medium hover:bg-stone-100 dark:hover:bg-[#262B38]"
+                    >
+                      {imageStatus.policy.mode === 'auto' ? 'Auto Failover' : 'Manual Selection'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
+                {(imageStatus?.adapters || []).map((ad) => (
+                  <div
+                    key={ad.id}
+                    className="p-3 rounded-md border border-stone-200 dark:border-[#2A2E39] bg-stone-50 dark:bg-[#131722] space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="font-semibold text-stone-900 dark:text-[#E2E8F0]">
+                          {ad.label}
+                        </span>
+                        <span className="ml-2 font-mono-tabular text-[10px] text-stone-500">
+                          {ad.model} · {ad.tier.toUpperCase()}
+                        </span>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                          ad.availability === 'ready'
+                            ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300'
+                            : ad.availability === 'paid_locked'
+                              ? 'bg-stone-500/15 text-stone-600 dark:text-stone-400'
+                              : 'bg-amber-600/15 text-amber-700 dark:text-amber-300'
+                        }`}
+                      >
+                        {ad.availability.replace('_', ' ')}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-stone-600 dark:text-[#94A3B8]">
+                      {ad.availabilityDetail}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={probingAdapterId === ad.id}
+                        onClick={async () => {
+                          setProbingAdapterId(ad.id);
+                          try {
+                            const probe = await probeImageAdapterApi(ad.id);
+                            setImageStatus(probe.snapshot);
+                            setAiNotice({ ok: probe.ok, text: probe.message });
+                          } finally {
+                            setProbingAdapterId(null);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-stone-300 dark:border-[#2A2E39] hover:bg-stone-100 dark:hover:bg-[#1E222D]"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 ${probingAdapterId === ad.id ? 'animate-spin' : ''}`}
+                        />
+                        Probe
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const next = await updateImageAdapterApi({
+                            id: ad.id,
+                            enabled: !ad.enabled,
+                          });
+                          setImageStatus(next);
+                        }}
+                        className="px-2 py-0.5 rounded border border-stone-300 dark:border-[#2A2E39] hover:bg-stone-100 dark:hover:bg-[#1E222D]"
+                      >
+                        {ad.enabled ? 'Disable' : 'Enable'}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
+
+          {/* Shared Media Library (Chat + Studio + AI Generator Unified Assets) */}
+          <section className="p-5 bg-white dark:bg-[#1E222D] border border-stone-200 dark:border-[#2A2E39] rounded-lg space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-stone-900 dark:text-[#D1D4DC] flex items-center gap-1.5">
+                  <ImageIcon className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                  Shared Studio, AI Generator &amp; Chat Media Library ({libraryAssets.length})
+                </h3>
+                <p className="text-[11px] text-stone-500 dark:text-[#94A3B8]">
+                  Every image generated in ADRE Chat, SCAVENGER/ASCENT Chat, or AI Generator appears here and can be opened directly onto the Photo Studio canvas or inserted into reports.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void refreshSharedMedia()}
+                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs border border-stone-300 dark:border-[#2A2E39] rounded hover:bg-stone-100 dark:hover:bg-[#262B38]"
+              >
+                <RefreshCw className="w-3 h-3" /> Refresh
+              </button>
+            </div>
+
+            {libraryAssets.length === 0 ? (
+              <p className="text-xs text-stone-500 dark:text-[#94A3B8]">
+                No shared assets generated or uploaded yet. Generate an image above or ask ADRE / ASCENT Chat to create one.
+              </p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+                {libraryAssets.map((asset) => {
+                  const inReport =
+                    asset.insertedIntoReport ||
+                    Boolean(activeCase?.reportVisuals?.some((v) => v.assetId === asset.id));
+                  return (
+                    <div
+                      key={asset.id}
+                      className="rounded-lg border border-stone-200 dark:border-[#2A2E39] bg-stone-50 dark:bg-[#131722] p-3 space-y-2 text-xs flex flex-col justify-between"
+                    >
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2 text-[10px]">
+                          <span className="px-2 py-0.5 rounded font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                            {asset.origin === 'uploaded_reference'
+                              ? 'UPLOADED REFERENCE'
+                              : 'SYNTHETIC / NOT EVIDENCE'}
+                          </span>
+                          <span className="font-mono-tabular text-stone-500 dark:text-[#94A3B8]">
+                            {asset.sourceContext}
+                          </span>
+                        </div>
+                        <div className="h-44 rounded border border-stone-300 dark:border-[#2A2E39] bg-[#0B0E14] flex items-center justify-center overflow-hidden">
+                          <img
+                            src={asset.url}
+                            alt={asset.title}
+                            className="max-h-full max-w-full object-contain"
+                          />
+                        </div>
+                        <div className="font-semibold text-stone-900 dark:text-[#E2E8F0] truncate">
+                          {asset.title}
+                        </div>
+                        <div className="text-[11px] text-stone-500 dark:text-[#94A3B8] line-clamp-2">
+                          {asset.prompt}
+                        </div>
+                        <div className="text-[10px] font-mono-tabular text-stone-500">
+                          {asset.providerLabel} · SHA {asset.sha256.slice(0, 10)}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5 pt-2 border-t border-stone-200 dark:border-[#2A2E39]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void loadFromPictureUrl({
+                              title: asset.title,
+                              url: asset.url,
+                              assetId: asset.id,
+                              origin: asset.origin,
+                              prompt: asset.prompt,
+                            })
+                          }
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-blue-700 text-white font-medium hover:bg-blue-800"
+                        >
+                          <Camera className="w-3 h-3" /> Open on Canvas
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAiRefAssetId(asset.id);
+                            setAiRefAuthorized(true);
+                            setAiNotice({
+                              ok: true,
+                              text: `Selected "${asset.title}" as reference image for editing/derivation.`,
+                            });
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-stone-300 dark:border-[#2A2E39] hover:bg-stone-100 dark:hover:bg-[#1E222D]"
+                        >
+                          <Wand2 className="w-3 h-3" /> Use as Ref
+                        </button>
+                        <button
+                          type="button"
+                          disabled={asset.savedToProject}
+                          onClick={async () => {
+                            await updateMediaAssetApi(asset.id, {
+                              savedToProject: true,
+                              caseId: activeCase?.id,
+                              caseTitle: activeCase?.title,
+                            });
+                            await refreshSharedMedia();
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-stone-300 dark:border-[#2A2E39] disabled:opacity-60"
+                        >
+                          {asset.savedToProject ? (
+                            <>
+                              <CheckCircle2 className="w-3 h-3 text-emerald-500" /> In Project
+                            </>
+                          ) : (
+                            <>
+                              <BookmarkPlus className="w-3 h-3" /> Save to Project
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={inReport}
+                          onClick={() => void handleInsertAssetToReport(asset)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded border border-stone-300 dark:border-[#2A2E39] disabled:opacity-60"
+                        >
+                          {inReport ? (
+                            <>
+                              <CheckCircle2 className="w-3 h-3 text-emerald-500" /> In Report
+                            </>
+                          ) : (
+                            <>
+                              <FilePlus2 className="w-3 h-3" /> Insert to Report
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      ) : (
+      /* Main Studio Workspace */
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-4 items-start">
         {/* Left/Center Dark Neutral Viewport Matte */}
         <section className="xl:col-span-7 bg-[#131722] border border-[#2A2E39] rounded-lg p-4 space-y-3">
@@ -2315,6 +2969,7 @@ export const PhotoStudioTab: React.FC<PhotoStudioTabProps> = ({ activeCase, onUp
           )}
         </section>
       </div>
+      )}
     </div>
   );
 };

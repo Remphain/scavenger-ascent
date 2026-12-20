@@ -26,11 +26,37 @@ export default defineConfig(() => {
             .replace(/<link\b[^>]*href=["']https?:\/\/fonts\.[^"']*["'][^>]*>\s*/gi, '')
             .replace(/<link\b[^>]*rel=["']preconnect["'][^>]*>\s*/gi, '')
             .replace(/<link\b[^>]*rel=["'](?:apple-touch-icon|icon|manifest)["'][^>]*>\s*/gi, '');
-          // Mark HTML as standalone single-file before scripts run
-          out = out.replace(
-            '<head>',
-            '<head>\n    <script>window.__SCAV_STANDALONE__ = true;</script>'
-          );
+          // Runtime detection: default safely to standalone on file://, probe Express proxy otherwise
+          const probeScript = `<script>
+(function(){
+  var isFile = window.location.protocol === 'file:';
+  window.__SCAV_STANDALONE__ = isFile;
+  if (isFile) {
+    window.__SCAV_MODE_READY__ = Promise.resolve(true);
+    return;
+  }
+  window.__SCAV_STANDALONE__ = true;
+  window.__SCAV_MODE_READY__ = (function(){
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    var timer = setTimeout(function(){ if (controller) controller.abort(); }, 1500);
+    return fetch('/api/health', { method: 'HEAD', cache: 'no-store', signal: controller ? controller.signal : undefined })
+      .then(function(res){
+        clearTimeout(timer);
+        var isStandalone = !(res && res.ok);
+        window.__SCAV_STANDALONE__ = isStandalone;
+        window.dispatchEvent(new CustomEvent('scav-runtime-mode-changed', { detail: { standalone: isStandalone } }));
+        return isStandalone;
+      })
+      .catch(function(){
+        clearTimeout(timer);
+        window.__SCAV_STANDALONE__ = true;
+        window.dispatchEvent(new CustomEvent('scav-runtime-mode-changed', { detail: { standalone: true } }));
+        return true;
+      });
+  })();
+})();
+</script>`;
+          out = out.replace('<head>', '<head>\n    ' + probeScript);
           return out;
         },
         closeBundle(error?: Error) {

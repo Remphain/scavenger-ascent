@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, ExternalLink, FileCode2, RefreshCw, WifiOff } from 'lucide-react';
+import { Download, ExternalLink, FileCode2, RefreshCw, Wifi, WifiOff } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall.ts';
 import { downloadApkLauncherHtml } from '../lib/apkHtmlExport.ts';
 
@@ -99,9 +99,14 @@ export const OfflineIndicator: React.FC = () => {
   if (isOnline) return null;
 
   return (
-    <div className="fixed bottom-4 left-4 z-50 flex items-center gap-2 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950 px-3 py-2 text-xs font-medium text-amber-900 dark:text-amber-200 shadow-sm">
-      <WifiOff className="w-3.5 h-3.5 shrink-0" />
-      <span>Offline Mode — Local case workspace cached</span>
+    <div
+      role="status"
+      aria-live="polite"
+      className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 px-2.5 py-1 text-[11px] font-medium text-amber-900 dark:text-amber-200 whitespace-nowrap shrink-0"
+    >
+      <WifiOff className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+      <span className="hidden sm:inline">Offline · Cached locally</span>
+      <span className="sm:hidden">Offline</span>
     </div>
   );
 };

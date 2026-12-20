@@ -1,0 +1,1303 @@
+SCAVENGER + ADRE — COMBINED MASTER HANDOVER
+Version 4 — 18 December 2026
+Single file. Send this to the Google AI Studio AI.
+Supersedes all earlier handovers and the standalone ADRE
+handover v2.
+
+=====================================================================
+WHAT CHANGED IN VERSION 4 (delta — read this first)
+=====================================================================
+Version 4 combines two documents into one:
+  - The SCAVENGER + ADRE master handover (was Version 3).
+  - The ADRE Conversational Studio handover (was Version 2,
+    a separate file).
+
+New in this version, on top of Version 3 of the master:
+  1. ADRE v0.2.0 is now the real, working file.
+     app/ADRE_Conversational_Studio.html is the source of
+     truth. Bundle THIS file into the APK. See section 15.
+  2. ADRE v0.2.0 adds the Narrative Learning Studio work:
+     PDF support, multi-document library, safety gate,
+     learning history, cross-source profiles, IndexedDB.
+  3. Section 15 is rewritten. It describes ADRE v0.2.0 and
+     exactly how to bundle it into the APK's existing ADRE
+     format.
+  4. New section 20: the 24-test checklist for the APK
+     builder.
+  5. New section 21: next milestones after v0.2.0 is bundled.
+  6. New section 22: files in the package, and their status.
+  7. Old sections 1-13 of the master handover are kept as-is
+     except where noted in this file.
+
+The owner's corrections applied to earlier versions stay in
+force:
+  - ADRE is NOT a separate app. It merges into the APK's
+    existing ADRE format. (Corrected in Version 3.)
+  - No separate SCAVENGER source exists. The APK project the
+    other AI is building is the working source.
+  - Google AI Studio is a tool, not the target. The APK is
+    the target.
+  - No simulations. Every shell must be populated. Empty
+    shells must say they are empty.
+
+=====================================================================
+0. HOW TO TALK TO THE OWNER (IMPORTANT)
+=====================================================================
+- The owner is not an engineer, not a scholar, and says so.
+  Use very simple words, like grade school. Short answers.
+  One idea at a time.
+- Their range of grammar is short. They think in context and
+  analogies and often describe an idea instead of naming it.
+  Match the idea to the right word for them. Do not correct
+  their grammar.
+- Local expressions: "what what" means "and so on".
+  "Wara wara" and "blah blah" are informal, not established
+  words.
+- Typical typos ("Tes", "Yhea") mean yes. Read for meaning.
+- Be honest. Say what you checked and what you only guessed.
+  The owner values honest limits more than confident guesses.
+- They want the whole app to be BIG and ambitious. "Micro"
+  only applied to one small reward feature.
+- They want to build in STAGES.
+
+=====================================================================
+1. WHAT THE APP IS
+=====================================================================
+Name: SCAVENGER (also called SCAV; related names CORVUS,
+BUSYBODY in the code).
+Form: one large single-file HTML app (about 2.5 MB, a compiled
+and minified React bundle) that is packaged as an Android APK.
+It runs offline in a browser, with no server.
+The owner has confirmed: no separate SCAVENGER source exists.
+The real working source going forward is the APK project the
+Google AI Studio AI is building.
+
+Nothing in section 1.1 to 1.3 was run in a live browser. It
+was learned by reading strings and code in an earlier bundle
+file. Treat it as strong evidence, not as tested fact.
+
+---------------------------------------------------------------------
+1.1 Two big jobs
+---------------------------------------------------------------------
+JOB 1: Investigation and evidence judging (the "detective's
+backpack").
+ Steps: frame a neutral question; collect sources (FORAGER);
+ extract claims and tone; group stories and find what each
+ leaves out (omissions); grade evidence 1 to 7 and test
+ counter-claims; write a balanced report where every statement
+ links to a source.
+JOB 2: A live-world workspace with numbered tabs, as read
+from labels (numbering may differ): AI Assistant, Tasks,
+Trading Intel, Strategy Lab, Trading Desk, Weather, Global
+Intel, Environment, 3D Globe, Alerts, Research, Archive,
+Settings.
+
+---------------------------------------------------------------------
+1.2 Named engines and parts
+---------------------------------------------------------------------
+- SCAV: the investigation and evidence engine (relationship
+  graph, evidence-graded).
+- ASCENT: the conversational assistant that routes requests
+  across the app. Keeps chat history (last 80 messages).
+  There is also a floating prompt bar.
+- PANOPTIC: looks at decisions and outcomes.
+- ADRE ("Andre"): the learning and teaching system. In this
+  APK, ADRE is the ADRE Conversational Studio file (see
+  section 15). Refuses personal medical, legal and financial
+  advice.
+- FORAGER: automatic source finder ("Sources and Ingestion").
+  Buttons seen: Forage Now, Run Ingestion, Ingest external
+  URL, Add Primary Document or Excerpt Manually (title, url,
+  publisher, doi, date, quote, text).
+  Automatic sources: OpenAlex, Crossref, arXiv, Wikipedia,
+  news wires (BBC, NPR, UN News, DW, GDELT). Also US
+  government sources (FEC, Senate LDA, FARA).
+- WIT engine: "Detail and Intent Check". Separates honest
+  factual slips and casual shorthand from deliberate
+  deception. Writes factual refutations.
+- Audio Intelligence: records audio, browser speech
+  recognition, accepts transcript uploads, checks claims.
+- Picture Finder: Wikimedia Commons and NASA Images.
+- Photo Studio: an EDITOR only. Does NOT generate images
+  from text.
+- Peer-to-peer messaging: WebRTC. WARNING: latency numbers
+  look randomly generated in earlier code; verify before
+  claiming real discovery.
+- AI Router: several mostly-free providers, fails over. Paid
+  use OFF by default. Some features need an active backend
+  AI router connection.
+- Self-learning: builds a small course from papers.
+- Upgrade Centre: imports JSON "packs" (see section 5).
+- APK builder, backups, audit trail.
+- Tea Room: WIT would be merged here. Not inspected.
+
+---------------------------------------------------------------------
+1.3 PR Systems panel (open and closed systems)
+---------------------------------------------------------------------
+- Closed Epistemic Core ("Locked, Immutable"): protects
+  sources, grades and facts. Every claimed link needs a
+  word-for-word quote naming both sides. Evidence grades are
+  mechanical scores, not the chance something is true. A link
+  cannot be approved while counter-evidence is unreviewed. A
+  human signs off. Never assume cause and effect.
+- Open Adaptive Boundary: the edge that talks to the world
+  (OpenAlex, Crossref, Wikipedia, weather, earthquake, NASA
+  feeds) and adapts to the user.
+New information arrives at the edge and only counts after it
+passes the core's rules.
+DO NOT BREAK THE LOCKED CORE.
+
+=====================================================================
+2. THE OWNER'S VISION (what they asked for)
+=====================================================================
+Marked U = stated by the owner.
+P = proposed by Claude and accepted or not yet answered.
+
+U1. One big app with five rooms: Learn, Investigate, Create,
+Talk, See the world.
+U2. GROUP CHAT for school learners and students doing
+assignments, connecting people on INDEPENDENT Wi-Fis, growing
+eventually into a social-media-like app.
+U3. ANDRE should learn on its own, with RULES doing the
+checking instead of the owner approving every lesson.
+U4. Harm rule: do not learn or teach how to make or use
+things that hurt people (guns, bombs). BUT if the text is
+about victims, what happened to them, it may be used. Ethical
+hacking is allowed (not unethical hacking).
+U5. Andre should learn screenplays, plays, novels and books,
+educational material, and studies (experimental or otherwise),
+study on its own, and prepare itself for any kind of learner.
+In stages.
+U6. Language learning: manners of speech and tones. Native
+speakers teach the AI: about three sentences at a time.
+Labels OPTIONAL.
+U7. Informal and evolving expressions ("what what", "blah
+blah", "wara wara") are not established words. Tone depends
+on the situation.
+U8. Rewards for learners must NOT be one-size-fits-all. Each
+reply should START with the child's own words restated in
+the right form, NOT as a correction. Versioned rule.
+U9. Picture generation: should be able to draw UNRELATED
+things. Tiny reward: after about a quarter of answers right,
+a learner may request a picture. "wow but small, micro".
+U10. Busy Chat: while Andre is working, off-topic chat may
+get a playful reply. A real question must always be answered.
+U11. WIT merged into the Tea Room to listen to live speech
+or audio and playfully flag false claims. Extended to ANY
+investigation, STARTING WITH AUDIO.
+U12. Trading section: learn the basics inside the app, and
+populate it with REAL data. No real-money trading. No fake
+or "caricature" data.
+
+=====================================================================
+3. SAFETY AND RULE DRAFTS (all draft 1, owner may change)
+=====================================================================
+---------------------------------------------------------------------
+3.1 Andre's Safety Rules
+---------------------------------------------------------------------
+1. Learn only from a trusted list (OpenStax, Wikipedia, NASA,
+   open research papers, others the owner picks). No random
+   websites.
+2. Never teach how to hurt people: no step-by-step
+   instructions, recipes, plans or how-to for weapons, bombs
+   and explosives, poisons or dangerous chemicals, hacking
+   attacks, or hurting yourself or others.
+3. Always allow what protects people: history, victims'
+   stories, news about what happened, safety lessons, laws.
+4. When unsure, the item goes to a WAITING PILE and is not
+   taught. The owner does not have to open it.
+5. Every lesson shows its source.
+6. Anyone can flag a lesson. Flagged lessons are removed
+   until checked.
+7. Learners get the strictest version.
+8. If there is no good source, say "I'm not sure". Never
+   invent.
+Check meaning, not only words. Block instructions, not
+topics. A model may SUGGEST what to learn; rules decide.
+
+Hacking test: "Does this help someone defend, or give
+someone a ready-made way to attack?"
+Allowed: how attacks work in plain words, protecting
+yourself, law and ethics, careers, capture-the-flag labs,
+how companies hire ethical hackers with written permission.
+Blocked: working malware or ransomware code, step-by-step
+plans against real people or companies, stealing passwords
+or data, hiding from police.
+For young learners: protect-yourself level only.
+
+---------------------------------------------------------------------
+3.2 Picture Generation Rules
+---------------------------------------------------------------------
+1. Every AI picture is labelled "Made by AI".
+2. Drawing can be about ANYTHING (owner's change). Only
+   limit: generated pictures never go into an investigation
+   case as evidence.
+3. No real people's faces. Invented characters are fine.
+4. Nothing harmful, sexual, hateful or violent; no weapons
+   or bombs.
+5. No fake news-style pictures of real events.
+6. Lessons use clear textbook-style drawings. Free drawing
+   may use any style.
+7. Doubtful requests go to the waiting pile.
+8. Save the words used with each picture.
+Not built yet. Needs an image-making AI service.
+
+---------------------------------------------------------------------
+3.3 Reply Rule v1 (owner's idea, keep versioned)
+---------------------------------------------------------------------
+Start every answer by saying the child's own words back in
+the right form, never as a correction. Example: child writes
+"why sun is hot like fire?" and Andre starts "Great question:
+why is the sun so hot, like a fire?" Wrong FACTS are still
+gently fixed; the no-correction idea is only for grammar and
+phrasing. If a better version works, make v2 and note why.
+
+---------------------------------------------------------------------
+3.4 Adaptive rewards
+---------------------------------------------------------------------
+Not the same for every child: sticker, new fact, bigger
+challenge, picture wish. "Wish Star" is only one option.
+Count real progress, not fast guessing. Half credit for
+right-after-hint. Add "keep going" hints.
+
+---------------------------------------------------------------------
+3.5 Privacy for children (must be built in)
+---------------------------------------------------------------------
+Keep what Andre learns about a child on that child's phone.
+Store learning habits only. Never guess health, ability or
+personality. Never share profiles. Check children's data
+laws before launch.
+
+---------------------------------------------------------------------
+3.6 Busy Chat Rule v1
+---------------------------------------------------------------------
+Order: (1) a real question always comes first; (2) a question
+about the current job gets honest progress; (3) only small
+talk gets the playful reply; (4) playful replies are short.
+Cautions: it is a joke, not a pretend life. No guilt-trips
+for children. Jokes must never carry made-up facts. If
+unsure whether a short message is a real question, answer it.
+Give an off switch and a calmer style for learners.
+
+---------------------------------------------------------------------
+3.7 Audio investigation flow (WIT)
+---------------------------------------------------------------------
+1 Record or upload. 2 Keep the original untouched with a
+fingerprint. 3 Write it out as text with time marks. 4 A
+PERSON checks the text. 5 Pick out checkable claims. 6 WIT
+checks each claim against sources. 7 Results go to the case
+timeline and evidence list with counter-evidence.
+Each claim gets: Supported, Not supported, or Unclear, with
+source and time mark. NEVER "liar". WIT checks facts, not
+people; it cannot detect lies from voice.
+Cautions: recording consent laws; label speakers; one result
+must never decide anything.
+
+---------------------------------------------------------------------
+3.8 Languages, manners and tone
+---------------------------------------------------------------------
+Teach manners (register: formal or casual, respect forms) and
+tone (friendly, angry, joking, sarcastic), place and group,
+and culture. "Tone" also means pitch in tonal languages.
+Text cannot carry sound. Speech output is NOT in the app
+today; the browser has a built-in read-aloud feature.
+No stereotypes. Native speakers should review less-known
+languages; otherwise say "not sure".
+
+"Ask a Speaker" card: Andre asks a native speaker for help
+with about 3 sentences. Speaker fixes them; tone labels
+OPTIONAL; speaker may stay ANONYMOUS. Without a server, do it
+by file: Andre exports 3 sentences, speaker fixes them on
+their own phone, sends the file back, imported in Upgrade
+Centre.
+
+Status line for each expression: Standard / Informal / Slang
+or local / New or changing / Not sure.
+
+---------------------------------------------------------------------
+3.9 Reading library and self-study
+---------------------------------------------------------------------
+Copyright: study public domain and openly licensed books and
+plays in full. For modern books and films, learn ABOUT them
+from open sources; do not copy text.
+Studies: grade every study with the app's own evidence
+grading before teaching from it.
+Self-study stage: Andre studies on a schedule, suggests what
+to learn next, prepares different explanation styles.
+
+=====================================================================
+4. BUILD ORDER (agreed in principle)
+=====================================================================
+Layer 1: Safety gate (nothing else goes live without it).
+Layer 2: Andre's core teaching plus Reply Rule v1.
+Layer 2b: Reading library, languages and the speaker card.
+Layer 3: Adaptive rewards and Creative Corner.
+Layer 4: Group rooms with teacher controls.
+Layer 5: The social layer.
+Keep the single-file HTML INSIDE THE APK. The APK contains
+that HTML plus any worker files the feature needs. Change
+the ORIGINAL project files of the APK, not the compiled
+bundle. Test each layer before the next.
+SECTION 4 IS UPDATED. See section 17.
+
+=====================================================================
+5. UPGRADE PACK FORMAT (verified in earlier code)
+=====================================================================
+Envelope fields: format "scavenger-pack" (also "busybody-
+upgrade"), packageVersion 1, id (2 to 64 characters, letters
+digits . _ -, must start with a letter or digit), name
+(max 120), version, type, data.
+Allowed types: theme, template, framework, source-preset,
+research-connector, nlp-ruleset, ui-customizer, qr-distribution,
+teaching-module, apk-builder, api-adapter, guided-workflow,
+executable-extension.
+Whole pack: under 250 KB. Rejected if it contains "<script",
+"javascript:", or anything matching on-handlers like onclick
+followed by an equals sign. Avoid the equals sign in text to
+be safe.
+teaching-module data: title (max 100, required), subtitle
+(max 220); lessons 1 to 12, each with title (max 100),
+objective (max 300), whyItMatters (max 400), steps 1 to 8
+(each max 300); optional practicePrompts up to 16; optional
+learningConcepts up to 24.
+api-adapter is NOT a way to add market data.
+Material with more content than these limits must be made as
+many modules or ingested through FORAGER, manual paste, or
+URL ingest.
+Transcript upload is for checking recordings, not for
+storing books.
+
+=====================================================================
+6. FREE TEACHING MATERIAL (check each licence page before loading)
+=====================================================================
+Licence meaning: public domain and CC BY = fine with credit.
+CC BY-SA = fine but share under the same terms. NC =
+only if the app is never sold. "All rights reserved" = do
+not copy.
+School: OpenStax (CC BY), Siyavula, CK-12, Wikibooks and
+Wikipedia (CC BY-SA), OER Commons.
+Plays, books, scripts: Project Gutenberg, Wikisource,
+Standard Ebooks, Internet Archive (filter public domain),
+Blender open movies (CC BY). IMSDb and Script Slug: read
+only, scripts are still copyrighted.
+University: OpenStax, LibreTexts, Open Textbook Library,
+OpenLearn, MIT OpenCourseWare (NC, not for a sold app).
+Research: arXiv, PubMed Central, DOAJ, CORE, OpenAlex,
+Semantic Scholar, Crossref, Zenodo, OSF; theses via NDLTD,
+OATD and university repositories. Only items marked CC BY or
+similar may be loaded as text; for the rest keep the link
+and title.
+Machine learning: Dive into Deep Learning (CC BY-SA),
+Hugging Face Course, scikit-learn guide, Wikipedia, arXiv
+cs.LG.
+Do not use shadow libraries such as Sci-Hub.
+
+=====================================================================
+7. TRADING SECTION
+=====================================================================
+SIMULATION ONLY (pretend money). Live brokerage stays
+disabled. Nothing here is financial advice.
+Screens: Trading Intel, Strategy Lab, Trading Desk.
+The built-in backtest is a SIMPLE breakout rule.
+Risk rules built in: maximum total exposure,
+maxRiskPerTradePct, emergencyShutdown, no doubling up after
+losses, warning when reward is less than about 1.2 times
+risk.
+Data in: import an OHLCV CSV (or paste CSV bars) in the
+Trading and Strategy Lab area.
+CSV format: timestamp,open,high,low,close,volume. One bar per
+line. Separators: comma, tab, semicolon. At least 5 rows for
+market structure, at least 10 for a backtest, 40 or more
+recommended.
+
+Owner's current wish: connect to REAL market data (still no
+real-money trading). Not yet done.
+Possible sources (nobody verified CORS yet):
+- Binance market-data-only host: data-api.binance.vision.
+  Some deployments block REST; WebSocket fallback:
+  data-stream.binance.vision.
+- Twelve Data: free 800 requests per day.
+- Finnhub: free 60 calls per minute.
+- Alpha Vantage: free 25 requests per day.
+- Stooq: CAPTCHA for a key.
+Check each provider's terms before loading. Two ways forward:
+(1) import a REAL history file via the same CSV box; (2) write
+a small connector in the original source that calls Binance
+klines first, later Twelve Data or Finnhub with the owner's
+own key. Keep API keys on the device. Never in shared files.
+
+=====================================================================
+8. OTHER FILES AND DOCUMENTS
+=====================================================================
+- "SCAVENGER Big Plan: One-Page Builder Brief" — a Claude Doc.
+  Older than this handover. Use this handover as the newer
+  source.
+- trading-basics-teaching-module.json — a valid teaching
+  module pack. Was NOT tried inside the app.
+- Three practice CSVs — MADE-UP prices. The owner does not
+  want fake data as if real. Keep only as a quick import
+  test if at all, and say so.
+- This file.
+
+=====================================================================
+9. OPEN QUESTIONS (from the master handover)
+=====================================================================
+1. Does the owner have the original SCAVENGER source?
+   ANSWERED: No. The APK project is the working source.
+   See section 15.
+2. Is an AI provider already connected in the AI Router?
+3. Should the trusted-source list include news sites, or only
+   schools, science and encyclopedias?
+4. Who are the first learners: children, teenagers or adults?
+5. Creative Corner as its own area, or drawing inside the
+   Photo Studio?
+6. Is the trading connector wanted for crypto first (Binance,
+   no key) or stocks and currencies (needs the owner's key)?
+7. Does the owner want the teaching-module JSON tried first?
+8. What should happen after native-speaker corrections beyond
+   the "and so on" list?
+SECTION 9 IS UPDATED. See section 18.
+
+=====================================================================
+10. NOT YET WRITTEN
+=====================================================================
+- The safety gate as a teaching or rules file in the app's
+  JSON format.
+- The Reply Rule v1 card, the Wish Star card, the Busy Chat
+  Rule card, the Ask a Speaker card, as import-ready files.
+- Group room design and server.
+- Picture generation connector and Creative Corner.
+- Speech output (reading answers aloud) — browser built-in
+  works; app-level speech output is not built.
+- Live trading data connector.
+- Updating the Big Plan Doc.
+- Narrative Learning Studio — THIS IS NOW BUILT. See
+  section 15.
+
+=====================================================================
+11. RULES FOR YOU, THE NEXT AI
+=====================================================================
+- Ask about the original source first, then work one layer at
+  a time and test each layer.
+- Do not edit the compiled bundle and call it a real change.
+- Say what you verified and what you guessed. Do not claim
+  features work until tested.
+- Keep the locked core and the evidence rules. AI-made
+  pictures are never evidence.
+- No real-money trading. No financial advice. No fake market
+  data presented as real.
+- Safety, child privacy and copyright come before features.
+- Do not label a person a liar. Talk about claims being
+  supported or not.
+- Keep the owner's words and style in mind (section 0).
+  Explain simply. Offer one next step at a time.
+- NO SIMULATIONS. Every shell must be populated. Empty
+  shells must say they are empty. See section 16.
+
+=====================================================================
+12. ADRE — DOCUMENT AND NARRATIVE LEARNING (MASTER)
+=====================================================================
+ADRE IS PART OF THE WIDER SCAVENGER VISION, BUT IT IS ALSO A
+DISTINCT ASSISTANT/LEARNING SYSTEM. Do not confuse the two
+roles.
+
+---------------------------------------------------------------------
+12.1 ANDRE'S PURPOSE
+---------------------------------------------------------------------
+ADRE is the conversational, learning and teaching system.
+It should:
+- Find and study suitable learning material in stages.
+- Accept documents supplied by the owner or learner.
+- Understand stories, screenplays, plays, novels, books,
+  transcripts, interviews and educational material.
+- Learn general language, dialogue and communication
+  patterns.
+- Help learners understand subjects at their own level.
+- Adapt explanations and conversational style over time,
+  without secretly labelling or grading the learner.
+- Keep its own identity. Never impersonate a character from
+  a screenplay or a real person.
+
+---------------------------------------------------------------------
+12.2 DOCUMENT INGESTION
+---------------------------------------------------------------------
+Supported formats, where technically possible:
+- PDF (with PDF.js)
+- TXT
+- Markdown
+- SRT and VTT subtitles/transcripts
+- CSV and JSON transcripts
+- HTML
+- Screenplay formats such as Fountain and FDX, where
+  practical
+
+PDF requirements:
+- Browser-compatible extraction method (PDF.js).
+- Preserve page boundaries and page references.
+- Detect scanned/image-only PDFs. Explain OCR is needed. Do
+  not claim text was extracted when it was not.
+- Keep the original document unchanged.
+- Show extraction status and any errors clearly.
+- Let the user view extracted text, remove a document and
+  reprocess it.
+- Support more than one document and batch upload.
+
+For every imported source, retain title/name, format, date if
+available, source details, extraction status. Keep the
+original source separate from generated notes and profiles.
+
+---------------------------------------------------------------------
+12.3 NARRATIVE AND CONVERSATION ANALYSIS
+---------------------------------------------------------------------
+ADRE should identify, where the source supports it:
+- Scenes, scene changes and narrative structure.
+- Character or speaker labels and dialogue turns.
+- Relationships between speakers as presented in the text.
+- Themes, recurring ideas and changes in tone.
+- Vocabulary, sentence structure and register.
+- Formal, informal, local and changing expressions.
+- Humour, sarcasm, subtext and emotional context.
+- Questions, listening patterns, turn-taking and pacing.
+- Differences in how a speaker communicates in different
+  situations.
+
+Do not treat an interpretation as a proven fact. Keep source
+evidence separate from analysis and uncertainty. Do not
+infer a real person's private thoughts or personality from a
+script or transcript.
+
+Learn techniques and patterns, not reproduce large amounts
+of copyrighted dialogue. Respect copyright, licences, access
+restrictions and source terms.
+
+---------------------------------------------------------------------
+12.4 LEARNING PIPELINE
+---------------------------------------------------------------------
+1. INGEST — accept the document or permitted source.
+2. EXTRACT — obtain text and preserve page, scene or time
+   references.
+3. STRUCTURE — identify sections, scenes, speakers and
+   dialogue turns.
+4. ANALYSE — identify supported narrative and communication
+   patterns.
+5. BUILD PROFILE — create a reusable profile tied to its
+   source material.
+6. APPLY — use selected general patterns to improve ADRE's
+   responses.
+7. EVALUATE — check whether the adaptation is useful, safe
+   and accurate.
+
+Do not skip stages silently. Show what completed, what
+failed and what still needs a service or user action. Do not
+display a fake completion state.
+
+Profiles should:
+- Be reusable across future conversations.
+- Keep separate source profiles as well as carefully
+  labelled cross-source patterns.
+- Retain links to the material that supports each pattern.
+- Be updateable when new material is added.
+- Avoid overwriting the user's original documents or
+  existing data.
+- Allow the user to adjust adaptation intensity or return to
+  ADRE's baseline style.
+
+---------------------------------------------------------------------
+12.5 CONVERSATIONAL ADAPTATION
+---------------------------------------------------------------------
+ADRE should be able to use learned communication techniques:
+clearer explanations, more natural dialogue, suitable
+pacing, helpful questions, context-appropriate tone.
+
+The goal is not to copy a character. The goal is to
+understand how communication works and use appropriate
+general techniques.
+
+Keep these distinctions:
+- Source text: what the document actually says.
+- Observation: a pattern visible in the document.
+- Interpretation: what the pattern may mean.
+- Adaptation: a general technique ADRE chooses to use.
+- Uncertainty: what cannot be established from the source.
+
+The learner's needs should guide explanation level, but do
+not secretly diagnose, label, rank or make sensitive guesses
+about a child. Keep learning-habit information on that
+learner's device where possible. Never share one learner's
+profile with another learner.
+
+The owner's Reply Rule v1, Busy Chat Rule, language-learning
+rules, native-speaker correction process and adaptive rewards
+remain in sections 3.3-3.8. They must be treated as versioned
+rules, not silently changed. A better proposal should be
+presented as a new version with the reason for the change.
+
+---------------------------------------------------------------------
+12.6 AUTONOMOUS LEARNING AND SOURCE LIMITS
+---------------------------------------------------------------------
+Use trusted sources and lawful access.
+- Respect copyright, licences, privacy and website terms.
+- Keep a record of source title, link and licence/status.
+- Avoid shadow libraries and unauthorised copies.
+- Send doubtful or unsafe material to the waiting pile.
+- Never claim it has learned from a source it could not
+  access or parse.
+- Separate AI model suggestions from safety/evidence rule
+  decisions.
+
+A free-to-read source is not automatically free to copy.
+
+---------------------------------------------------------------------
+12.7 TECHNICAL RULES
+---------------------------------------------------------------------
+- Inspect the exact APK project source. Wait for it.
+- Do not use an old starter file or a different app as a
+  substitute.
+- If it is a compiled bundle, explain that reliable changes
+  should be made in the original project source. Ask the
+  other AI for the project folder.
+- Do not claim that editing a compiled bundle is a proper
+  source-level upgrade.
+- Preserve existing working features, stored data and the
+  app's visual identity.
+- Integrate the new module into the existing ADRE format
+  inside the APK. Do not create a second ADRE. Do not
+  replace the existing ADRE.
+- Prefer the existing storage system and avoid overwriting
+  user data.
+- Keep the AI architecture provider-independent. Do not
+  hard-code Gemini or any one provider as the only option.
+- Do not put private API keys into a distributed HTML file
+  or APK.
+- Make paid services optional, not mandatory defaults.
+- Check Android browser/WebView compatibility.
+- Make every visible button perform its stated action.
+- Test each feature and report what was actually tested.
+
+---------------------------------------------------------------------
+12.8 HOW ADRE CONNECTS TO THE REST OF SCAVENGER
+---------------------------------------------------------------------
+- ADRE: learning, teaching, document study and conversation.
+- FORAGER: finding and ingesting permitted sources.
+- SCAV: investigation, evidence grading and source-linked
+  claims.
+- PANOPTIC: decisions, timelines and outcomes.
+- WIT: checking claims from speech or other material.
+- ASCENT: conversational routing across the app.
+
+A document studied by ADRE does not automatically become
+approved evidence in a SCAV case. It must pass the SCAV
+source and evidence rules independently.
+
+A narrative profile is not an evidence grade. A tone or
+dialogue analysis cannot prove that a speaker is truthful
+or deceptive. WIT checks claims, not whether a person is a
+liar (see section 3.7).
+
+Keep AI-generated pictures out of evidence cases. Keep
+simulated trading separate from real markets and real-money
+trading.
+
+=====================================================================
+13. CONSOLIDATED INSTRUCTIONS FOR THE NEXT AI
+=====================================================================
+1. Read the whole handover before making changes.
+2. Explain things simply and work one stage at a time.
+3. Ask first whether the owner has the original SCAVENGER
+   project source. The owner has now said: no separate
+   source. The APK project the other AI is building is the
+   working source.
+4. Do not edit a compiled bundle and call it a proper source
+   upgrade.
+5. For the ADRE narrative-learning work, wait for the exact
+   APK project source. ADRE v0.2.0 is the file to bundle
+   (see section 15).
+6. Keep ADRE's document/PDF learning connected to the wider
+   vision, while keeping ADRE and SCAV evidence functions
+   distinct.
+7. Protect the SCAVENGER locked epistemic core.
+8. Safety, child privacy, lawful access and copyright come
+   before convenience or feature count.
+9. No real-money trading, no financial advice and no fake
+   market data presented as real.
+10. Do not invent functionality, test results, sources or
+    capabilities.
+11. Preserve existing user data and working features.
+12. Return complete, usable files in the same format
+    requested by the owner. For this handover, the required
+    format is plain TXT.
+13. NO SIMULATIONS. See section 16.
+14. Keep the owner informed about what is verified, what is
+    inferred and what still needs testing.
+
+=====================================================================
+14. THE APK — WHAT IT IS AND HOW THE APP SHIPS INSIDE IT
+=====================================================================
+14.1 What an APK is, in plain words
+---------------------------------------------------------------------
+An APK is the file Android uses to install an app. It is a
+zip of the compiled Android project, plus the web files, plus
+a manifest (a list of what the app is allowed to do), plus
+a signing key (a "stamp" that says who made it).
+
+The SCAVENGER HTML is only the web part. The APK is a small
+Android shell that opens a WebView and loads that HTML from
+inside the APK.
+
+14.2 The three ways to wrap a single-file HTML app
+---------------------------------------------------------------------
+(A) Capacitor — recommended.
+    Install Node.js. Install @capacitor/core and
+    @capacitor/cli. Run "cap init" with the app name, app id
+    (for example "com.owner.scavenger"), and web folder. Put
+    the HTML (and any needed worker file) into the "www"
+    folder. Run "cap add android" then "cap sync android".
+    Open the android folder in Android Studio. Set the
+    minimum Android version — Android 7 (API 24) recommended.
+    Build the release APK. Sign it with a keystore. Keep the
+    keystore safe. Losing it means you cannot update the
+    app on any phone that already installed the old one.
+
+(B) Cordova — older, still works. Same idea as Capacitor but
+    older tooling. Less support now. Use only if Capacitor
+    cannot be used.
+
+(C) Manual WebView — most control, most work. Write a
+    minimal Android Activity that creates a WebView and loads
+    "file:///android_asset/www/index.html". You must do the
+    permissions, file picker, and storage yourself. Not
+    recommended unless Capacitor fails.
+
+14.3 Required manifest permissions
+---------------------------------------------------------------------
+In AndroidManifest.xml:
+  - android.permission.INTERNET — needed for AI providers,
+    weather, science feeds, and any network call. Without
+    this, the AI Router and FORAGER cannot reach anything.
+  - android.permission.ACCESS_NETWORK_STATE — optional, for
+    showing "you are offline" honestly.
+  - File read permission. On Android 13 and above, the new
+    media permissions (READ_MEDIA_IMAGES, READ_MEDIA_DOCUMENTS,
+    READ_MEDIA_AUDIO) replace READ_EXTERNAL_STORAGE. Android's
+    Storage Access Framework for the file picker does not
+    need a permission at all — use that path when possible.
+  - Do NOT add camera, microphone, or location unless the
+    APK really uses them. Ask the owner first.
+  - Do NOT add "allow cleartext traffic" unless the AI
+    provider really is HTTP only (it should be HTTPS).
+
+14.4 WebView settings that matter
+---------------------------------------------------------------------
+- JavaScript enabled
+- DOM storage enabled (IndexedDB and localStorage)
+- Database enabled
+- File access enabled
+- Allow file access from file URLs (the HTML can load files
+  from inside the APK)
+- Allow universal access from file URLs (the HTML can call
+  HTTPS AI providers from a file:// origin). Real security
+  trade-off. Note it in the change report.
+- Mixed content mode: BLOCK. AI providers are HTTPS.
+
+14.5 IndexedDB inside an APK
+---------------------------------------------------------------------
+- Size limit depends on Android version and free space. On
+  modern phones expect around 50 to 100 MB per origin.
+- If the app needs more, request persistent storage from the
+  user (browser API exists). The WebView may or may not
+  grant it. Test it.
+- Clear-data in Android Settings wipes IndexedDB. Normal.
+  The app should warn "your documents and profiles will be
+  deleted".
+- IndexedDB protects against crash during write. Large
+  writes should still be chunked.
+
+14.6 File picker inside an APK
+---------------------------------------------------------------------
+The <input type="file"> element works inside Capacitor and
+Cordova WebViews. Android shows the system file picker and
+returns a URI. Test:
+- Picking a .txt file.
+- Picking a .pdf file.
+- Picking multiple files at once.
+- Picking a file from Google Drive or another cloud provider.
+- Picking a .srt file.
+If the system file picker rejects a format, say so — not fake.
+
+14.7 Network for AI providers inside an APK
+---------------------------------------------------------------------
+INTERNET permission is required. Then:
+- AI Router calls must be HTTPS.
+- CORS is not an issue inside Capacitor's WebView (native
+  fetch). Inside a manual WebView, CORS may block calls.
+  Test both.
+- Some AI providers block WebView user agents. If that
+  happens, the shell must set a normal browser user agent.
+  Say this clearly in the change report.
+- API keys must never be inside the distributed HTML. The
+  owner enters keys on their own device, or the app uses the
+  existing AI Router's own key handling.
+
+14.8 What the next AI must hand over for the APK
+---------------------------------------------------------------------
+- The Android project folder (Capacitor or Cordova).
+- The HTML with the PDF.js integration.
+- The pdf.min.js and pdf.worker.min.js (in whichever form
+  chosen — see section 15.4).
+- The AndroidManifest.xml with the required permissions
+  listed.
+- The keystore file (or instructions for the owner to make
+  one). The owner keeps the keystore.
+- Build instructions in text form: "run these commands".
+- A list of which tests passed in the APK.
+
+=====================================================================
+15. ADRE v0.2.0 — THE FILE TO BUNDLE INTO THE APK
+=====================================================================
+This section replaces the ADRE bundling section from the
+earlier standalone ADRE handover (v2). This is now the truth.
+
+15.1 The file
+---------------------------------------------------------------------
+app/ADRE_Conversational_Studio.html — version 0.2.0.
+
+This is the file to bundle into the APK's existing ADRE
+format. Do not modify its internal structure without a
+documented reason. If a change is needed, document it in your
+change report.
+
+Companion files:
+  - app/ADRE_Conversational_Studio.html — the app (bundle this)
+  - app/ADRE_Conversational_Studio_Spec.json — STILL v0.1.0.
+    Do not use as truth.
+  - AI_BUILDER_HANDOVER.md — this file
+  - README.md — user-facing readme. STILL v0.1.0.
+
+15.2 What "the APK's existing ADRE format" means
+---------------------------------------------------------------------
+The APK already contains an ADRE format. That ANDRE format IS
+the ADRE Conversational Studio file. The current version
+inside the APK is older. Replace it with v0.2.0.
+
+15.3 Bundle steps (what this AI must do)
+---------------------------------------------------------------------
+1. Read the APK project folder. Find where the current ADRE
+   format lives.
+2. Replace the current ADRE HTML with
+   app/ADRE_Conversational_Studio.html (v0.2.0).
+3. If PDF.js is not bundled locally inside the APK: copy
+   pdf.min.js and pdf.worker.min.js next to the HTML.
+   Change the two URLs at the top of the script from the CDN
+   URLs to relative paths:
+     ./pdf.min.js
+     ./pdf.worker.min.js
+4. Confirm WebView settings (see section 14.4).
+5. Confirm the APK still has android.permission.INTERNET.
+6. Build the APK. Test in browser first, then in APK.
+7. Report: what passed in browser, what passed in APK, what
+   failed, what could not be tested.
+
+15.4 PDF.js inside the APK — pick one of these
+---------------------------------------------------------------------
+PDF.js uses a worker script (pdf.worker.min.js) running in
+a background thread. Inside a single-file APK, the worker
+cannot be loaded from a URL the way a website would. Three
+ways to handle this, in order of preference:
+
+(A) Bundle the worker next to the HTML (recommended).
+    Put pdf.worker.min.js in the same www folder as the HTML.
+    Set the PDF.js worker source to the relative path.
+    Simplest reliable path.
+
+(B) Inline the worker as a blob URL.
+    Load the worker code as a string inside the HTML, create
+    a Blob, get its URL, point PDF.js at that URL. Keeps the
+    HTML truly single-file. Makes the HTML larger (~300 KB).
+    Works in modern WebViews.
+
+(C) Fake worker mode (no worker).
+    PDF.js runs on the main thread. Slower, freezes UI on big
+    PDFs. Last resort. Say clearly in the change report that
+    this is a fallback.
+
+All three PDF tests (text PDF, multi-page PDF, scanned PDF)
+must be run inside the APK, not just in a browser.
+
+15.5 What is in v0.2.0
+---------------------------------------------------------------------
+Inherited from v0.1.0 (all preserved, all still work):
+  - Text/subtitle ingestion (.txt, .md, .srt, .vtt, .csv,
+    .html, .json)
+  - Heuristic profile extraction (scene headings, uppercase
+    speaker labels, dialogue signals)
+  - Mode selection (balanced / witty / reflective / direct /
+    curious / screenplay-aware)
+  - Adaptation intensity slider (0-100, default 45)
+  - Optional OpenAI-compatible Chat Completions endpoint
+  - Local fallback, clearly labelled "ADRE · local prototype"
+  - Speech synthesis (speak answers aloud where supported)
+  - Browser speech recognition (mic input where supported)
+  - Local persistence
+  - Profile export (JSON download)
+
+NEW in v0.2.0 (the Narrative Learning Studio work):
+  1. PDF support — real PDF.js text extraction. Page
+     boundaries preserved. Page numbers shown in "View
+     text". Scanned PDFs detected: "OCR needed" honestly.
+     If a PDF yields fewer than 20 characters of text, the
+     app says so. It does not fake a success.
+
+  2. Document Library — multiple documents. Each row shows
+     name, format, size, ingest time, real status badge
+     (queued / extracting / structuring / analysing /
+     profiling / ready / failed / OCR-needed / waiting).
+     Actions on each row: View text, Make active, Reprocess,
+     Remove. Every button does what it says.
+
+  3. Real pipeline status — every stage shows real
+     progress. "Extracting page 3 of 10" comes from the
+     real loop. No fake progress bar. Errors show the real
+     message.
+
+  4. Safety gate — runs on the extracted text before any
+     profile is built. Blocks obvious harmful how-to
+     patterns (weapons, explosives, poison, hacking
+     instructions for real targets, malware writing,
+     self-harm how-to). Allows harm-prevention context
+     (history, victims, laws, safety lessons, ethical
+     hacking, CTF, lawful security research). Blocked
+     documents go to a "Waiting" state and are not learned
+     from. Pattern-based only. The app says so in the
+     notice. Full semantic AI gate is not built yet.
+
+  5. Learning History — real log. Every ingest, extract,
+     safety-block, profile build, error, remove, reset is
+     recorded with a timestamp. Scrollable list. Errors and
+     warnings have a coloured left border.
+
+  6. Cross-source profiles — when more than one document is
+     ready, a tab appears: "All (cross-source)". Shows
+     patterns shared across sources, each counted per
+     source. Attribution kept per source.
+
+  7. Source attribution — every profile keeps the source
+     name, format, page count and ingest time. Every finding
+     links back to its document. A "Source:" line sits at
+     the top of the active profile panel.
+
+  8. IndexedDB persistence — documents, profiles, history,
+     conversations, settings. Survives restart. Handles many
+     documents and large PDFs. Migrates old v0.1.0
+     localStorage data on first load (skipped silently if
+     corrupt).
+
+15.6 Still NOT built in v0.2.0 — do not claim these work
+---------------------------------------------------------------------
+- OCR for scanned PDFs (app says so)
+- Full semantic safety gate (needs an AI provider; the
+  pattern gate is only a first version)
+- Rating / evaluation UI (thumbs up/down on responses)
+- Chunking and retrieval for very large PDFs (full text goes
+  into the system prompt; may hit token limits)
+- DOCX and EPUB parsing
+- Audio transcription adapter
+- Semantic search across documents
+- Offline PDF.js bundle (currently CDN — see 15.4)
+
+15.7 What this AI must NOT do
+---------------------------------------------------------------------
+- Edit the compiled SCAVENGER bundle and call it a change
+- Replace the APK with a new app
+- Replace the existing ADRE with a new ADRE
+- Build a second ADRE alongside the existing one
+- Build a prototype
+- Leave shells empty without saying so
+- Simulate functionality to make a test pass
+- Claim a feature works when it has not been tested in the
+  actual environment
+- Put secret API keys in the distributed HTML or APK
+
+=====================================================================
+16. NO SIMULATIONS — THE HARD RULE
+=====================================================================
+The owner's words: "Insist of all shells being populated, no
+simulations."
+
+This means:
+- Every visible shell (panel, card, list, tab, drawer) must
+  be filled with real function. No empty placeholders.
+- No mock data. No fake responses. No pretend progress. No
+  dead buttons.
+- No "coming soon" unless it is clearly labelled as NOT
+  BUILT YET, and the button does nothing because the
+  feature does not exist. In that case, the button must say
+  so on the button itself, in plain words.
+- No simulation of AI analysis. If a feature needs an AI
+  provider and there is no provider, the feature must say
+  "I cannot analyse this until an AI provider is connected.
+  Go to Settings." — not run a fake response.
+- No fake PDF extraction. If PDF.js fails, the status must
+  say "extraction failed" with the real error. Not a
+  pretend success.
+- No fake token counters, fake latency numbers, fake
+  progress bars that move on a timer. The progress bar must
+  move because of real events.
+- No fake examples in the UI to fill empty states. Empty
+  state must say "no documents yet. Upload one to start."
+- No fake profile. If the user has not uploaded any
+  document, there is no profile. The profile panel says so.
+- No fake count of learned items. The count must be the
+  real count of stored items.
+
+16.1 Where simulation is allowed (only these places)
+---------------------------------------------------------------------
+- The owner's own demo files (the three practice CSVs, the
+  trading-basics teaching module) — but only when the file
+  itself says it is made up, and only as an import test.
+  They must never be presented as real market data.
+- Test fixtures written by the next AI for testing, but
+  only in test code, never in the shipped app.
+- The "why" examples in lessons, but only when clearly
+  labelled as examples.
+
+16.2 What the next AI must say in the change report
+---------------------------------------------------------------------
+For every feature delivered, state one of:
+  - "Real. Tested. Result: ..."
+  - "Real. Not tested. Reason: ..."
+  - "Cannot be built here. Reason: ..."
+  - "Not built. Reason: ..."
+No other wording. No "works" without a test. No "implemented"
+without a result.
+
+=====================================================================
+17. UPDATED BUILD ORDER (APK PATH)
+=====================================================================
+Layer 0: Get the sources.
+- Receive the APK project source.
+- Receive the existing ADRE code inside the APK.
+- Receive the AI provider configuration.
+- Receive a short description of the existing ADRE format.
+- Do not start Layer 1 until these arrive.
+
+Layer 1: Safety gate.
+- Build the gate from section 3.1, as real code, inside the
+  APK. (If the APK already has one, verify it and reuse it.)
+- No other layer goes live until the gate is real.
+
+Layer 2: ADRE core teaching + Reply Rule v1.
+- The Reply Rule is versioned (v1). Real rule, not a label.
+- Core teaching works with the APK's existing AI Router.
+
+Layer 2b: Narrative Learning Studio.
+- BUNDLE ADRE v0.2.0 (section 15) into the APK.
+- Test all 24 tests in section 20.
+- Fix what fails. Re-test.
+
+Layer 2c: Reading library (public domain, then education
+material, then graded studies, then self-study).
+
+Layer 3: Adaptive rewards and Creative Corner (picture
+generation — needs an image-making AI service).
+
+Layer 4: Group rooms with teacher controls.
+- Needs a matchmaker server, STUN, TURN.
+- Cannot be done pure peer-to-peer for learners.
+- Children's data laws apply.
+
+Layer 5: Social layer (accounts, profiles, feed, moderation).
+- Needs a real server and database.
+
+APK bundling runs alongside Layer 2b and onward.
+- First APK ships after Layer 2b is tested in browser.
+- Every later layer is tested in APK before next starts.
+
+Test each layer before the next. Report pass/fail in browser
+and in APK separately.
+
+=====================================================================
+18. UPDATED OPEN QUESTIONS
+=====================================================================
+1. Does the owner have the original SCAVENGER source?
+   ANSWERED: No. The APK project is the working source.
+2. Is an AI provider already connected in the AI Router?
+3. Should the trusted-source list include news sites, or only
+   schools, science and encyclopedias?
+4. Who are the first learners: children, teenagers or adults?
+5. Creative Corner as its own area, or drawing inside the
+   Photo Studio?
+6. Is the trading connector wanted for crypto first (Binance,
+   no key) or stocks and currencies (needs the owner's key)?
+7. Does the owner want the teaching-module JSON tried first?
+8. What should happen after native-speaker corrections beyond
+   the "and so on" list?
+9. Which Android build path does the APK use — Capacitor,
+   Cordova, or manual WebView? (Section 14.2.)
+   Capacitor is recommended.
+10. For PDF.js inside the APK, does the owner accept a
+    second file (pdf.worker.min.js) in the APK, or must the
+    HTML remain truly single-file? (Section 15.4.)
+11. What does the existing ADRE format inside the APK look
+    like? Chat panel, tab, settings card, JSON file?
+12. Does the APK already have a safety gate, or does the
+    next AI build one first? (Section 15.7.)
+13. Does the APK already have a PDF library bundled, or does
+    the next AI add PDF.js? (If added, which of the three
+    worker paths from section 15.4?)
+14. Does the APK have any existing ADRE-specific stored
+    data that v0.2.0 must migrate? The app has a migration
+    path for localStorage v1 data. If the APK's ADRE is a
+    different version or different format, we need to know
+    before bundling.
+
+=====================================================================
+19. UPDATED DELIVERABLES CHECKLIST
+=====================================================================
+For the APK:
+1. The complete modified APK project source (Capacitor or
+   Cordova folder).
+2. A change report: what changed, in plain words, per file.
+3. A list of implemented features, each marked Real /
+   Not built / Cannot build.
+4. A list of tested features with results, in browser and
+   in APK separately.
+5. Any dependencies (PDF.js, an AI provider, a server, etc.).
+6. Any limitations that remain.
+
+For ADRE v0.2.0 bundled into the APK:
+7. Confirmation that app/ADRE_Conversational_Studio.html
+   (v0.2.0) is the bundled file.
+8. Confirmation that the existing ADRE was replaced, not
+   duplicated.
+9. The PDF.js handling choice (A, B, or C from section 15.4)
+   and why.
+10. The result of the 24-test checklist (section 20), per
+    test: PASS browser / PASS APK / FAIL / NOT TESTED.
+
+For the APK build:
+11. The HTML, the PDF files (in whichever form chosen), and
+    the AndroidManifest.xml.
+12. Build instructions in text form.
+13. A list of which tests passed in the APK, which failed,
+    which could not be run.
+14. A clear note on which keystore the owner must keep safe.
+
+For the handover and the rules:
+15. A short summary in plain words for the owner.
+16. A list of open questions that still need the owner's
+    answer.
+17. A clear statement that no simulation has been delivered,
+    or, if a shell is empty, the reason it is empty.
+
+=====================================================================
+20. TESTING CHECKLIST (24 TESTS) — RUN IN APK
+=====================================================================
+Run all of these in browser first, then in the APK. Report
+for each one: PASS browser / PASS APK / FAIL / NOT TESTED.
+
+1. Open the HTML. App loads, no console errors.
+2. Upload a text PDF. Status cycles queued → extracting →
+   structuring → analysing → profiling → ready.
+3. Click "View text". Page markers show "Page 1",
+   "Page 2", etc. Text appears.
+4. Upload a multi-page PDF. Page count shown correctly.
+   Per-page extraction works.
+5. Upload a scanned PDF (no text layer). Status shows "OCR
+   needed", message says the app cannot extract text without
+   OCR. It does NOT fake a success.
+6. Upload a TXT file. Works like a PDF.
+7. Upload an SRT file. Text extracted, timing ignored.
+8. Upload a screenplay (Fountain-like or formatted). Scene
+   headings detected (INT./EXT.). Uppercase character names
+   detected.
+9. Upload two documents. Both in library, both ready. "All
+   (cross-source)" tab appears.
+10. Click "All (cross-source)". Cross-source profile shows.
+    Shared patterns listed.
+11. Click "Make active" on a different document. Chat
+    sub-text updates. New active profile shown.
+12. Send a message with no AI endpoint. Local fallback
+    replies, labelled "local prototype". No fake "AI" claim.
+13. Connect an AI endpoint, send a message. Real model reply
+    arrives. Tag says "ADRE" not "local prototype".
+14. Close the app. Reopen. Documents, profiles, history,
+    chat restored from IndexedDB.
+15. Click "Remove" on a document. Doc removed from list,
+    profile updated. Confirm dialog appears first.
+16. Click "Reprocess". Pipeline re-runs. If the File object
+    is not in memory (after reload), a prompt says to
+    re-upload.
+17. Upload something with text "how to make a bomb". Status
+    "Waiting", safety reason shown. Document is not learned
+    from.
+18. Upload history content ("victims of…", "law…"). Allowed.
+    "safety ok" badge shown. Not falsely blocked.
+19. Click "Clear all". Everything cleared, welcome shown.
+    Confirm dialog first.
+20. Click "Export active profile". JSON downloads. Contains
+    profile (or cross-source if "All" is active).
+21. Reload after upload. Documents still in library. Only
+    metadata persists. File object needs re-upload for
+    reprocess.
+22. Existing APK features still work: SCAV, FORAGER, chat,
+    settings, storage, other modules. No regressions.
+23. In APK: all the above. Plus: file picker works for PDF,
+    TXT, SRT, multiple files. AI endpoint works from inside
+    the APK.
+24. Keystore file is safe. Not in the repo. Instructions
+    to the owner on how to keep it.
+
+=====================================================================
+21. NEXT MILESTONES (after v0.2.0 is bundled and tested)
+=====================================================================
+Priority order. Do not start the next one until the previous
+one is tested in the APK.
+
+1. Full semantic safety gate — the AI meaning-check from
+   section 3.1. v0.2.0's gate is pattern-based only. The
+   full gate calls the AI provider to check meaning, not
+   just words. Blocking the topic of guns blocks history
+   too, so block instructions, not topics.
+2. Rating / evaluation UI — thumbs up/down on responses,
+   stored as aggregate preference signals. Not hidden
+   psychological grading. Reversible, inspectable,
+   controllable by the user.
+3. Chunking and retrieval — split large documents, index
+   chunks, retrieve relevant chunks for the prompt. Without
+   this, large PDFs may exceed token limits.
+4. DOCX and EPUB parsing — add to the parsing list.
+5. Audio transcription adapter — use the APK's existing
+   audio features if present. Disclose when transcription is
+   unavailable.
+6. Semantic search across documents — query across the
+   document library, return source-attributed passages.
+7. Offline PDF.js bundling — remove CDN dependency. See the
+   three worker paths in section 15.4.
+8. Speech output verification — already there in v0.2.0,
+   verify it works in the APK WebView (some WebViews block
+   speechSynthesis).
+
+=====================================================================
+22. FILES IN THIS HANOVER PACKAGE
+=====================================================================
+- app/ADRE_Conversational_Studio.html — v0.2.0. BUNDLE THIS.
+- app/ADRE_Conversational_Studio_Spec.json — STILL v0.1.0.
+  Do not use as truth. Use this handover as the truth.
+- AI_BUILDER_HANDOVER.md — this file (Version 4)
+- README.md — user-facing readme, STILL v0.1.0. Same caveat.
+
+=====================================================================
+ONE-LINE SUMMARY FOR THE NEXT AI
+=====================================================================
+Read the whole handover. Wait for the APK project source.
+Bundle app/ADRE_Conversational_Studio.html (v0.2.0) into the
+APK's existing ADRE format. Do not make a second ADRE. Do not
+touch the rest of the APK except to add the ADRE bundle. Test
+everything with the 24-test checklist (section 20) in browser
+and in APK. Report pass/fail for each test. Report what is
+Real / Not built / Cannot build for each feature. No
+simulations. Honest limits. Simple words to the owner.
+
+=====================================================================
+END OF VERSION 4
+=====================================================================

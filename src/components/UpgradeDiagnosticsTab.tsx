@@ -23,6 +23,7 @@ import {
   Sparkles,
   Stethoscope,
   Trash2,
+  Trophy,
   Upload,
 } from 'lucide-react';
 import type { InvestigationCase, SourceDoc, TabKey } from '../types/investigation.ts';
@@ -46,15 +47,32 @@ import {
   loadLocalEvolutionState,
   runAutonomousEvolutionUnified,
   runClosedLoopSelfUpgradeUnified,
+  saveLocalEvolutionState,
   seekUniversityMaterialsUnified,
   syncOrLoadEvolutionState,
   translateMaterialUnified,
   updateEvolutionConfigUnified,
 } from '../lib/selfLearningEngine.ts';
 import { computePubKey, uid } from '../lib/scav.ts';
+import { BuuUpdaterPanel } from './BuuUpdaterPanel.tsx';
+import { UniversityFacultiesDirectory } from './UniversityFacultiesDirectory.tsx';
+import { SchoolCurriculumDirectory } from './SchoolCurriculumDirectory.tsx';
+import { InvestigationAcademyDirectory } from './InvestigationAcademyDirectory.tsx';
+import { ActiveCurriculumEngineBar } from './ActiveCurriculumEngineBar.tsx';
+import { mapAcademicLevelToStudyLevel } from '../data/educationAcademy.ts';
+import { runAutonomousCurriculumSync } from '../lib/autonomousCurriculumEngine.ts';
+import {
+  getAllDepartmentsList,
+  getMergedGlobalFaculties,
+  type DepartmentDiscipline,
+} from '../data/universityFaculties.ts';
+
+import type { UpgradeSubTabKey } from '../lib/navigation.ts';
 
 interface UpgradeDiagnosticsTabProps {
   activeCase: InvestigationCase;
+  initialSubTab?: UpgradeSubTabKey;
+  onSubTabChange?: (subTab: UpgradeSubTabKey) => void;
   onIngestPackDocs: (docs: SourceDoc[], sourceName: string) => void;
   onApplyTemplatePrompt: (title: string, prompt: string) => void;
   onApplyUiCustomizer?: (custom: {
@@ -80,6 +98,8 @@ function loadSaved<T>(key: string, fallback: T): T {
 
 export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
   activeCase,
+  initialSubTab,
+  onSubTabChange,
   onIngestPackDocs,
   onApplyTemplatePrompt,
   onApplyUiCustomizer,
@@ -136,7 +156,18 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
   const [specCriteria, setSpecCriteria] = useState('');
   const [copiedPrompt, setCopiedPrompt] = useState(false);
   const [diagRefreshedAt, setDiagRefreshedAt] = useState<string>(new Date().toISOString());
-  const [subTab, setSubTab] = useState<'packs' | 'university' | 'evolution' | 'diagnosis'>('university');
+  const [subTab, setSubTab] = useState<UpgradeSubTabKey>(
+    initialSubTab || 'university'
+  );
+
+  useEffect(() => {
+    if (initialSubTab) setSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  const changeSubTab = (next: UpgradeSubTabKey) => {
+    setSubTab(next);
+    onSubTabChange?.(next);
+  };
 
   // PR Self-Learning, University Seeker, Translator & User Adaptation state
   const [evoState, setEvoState] = useState<ServerEvolutionState>(() => loadLocalEvolutionState());
@@ -150,6 +181,8 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
   const [selfLoopResult, setSelfLoopResult] = useState<SelfUpgradeLoopResponse | null>(null);
   const [evoMsg, setEvoMsg] = useState<string | null>(null);
   const [quizAnswers, setQuizAnswers] = useState<Record<string, { selected: string; correct: boolean }>>({});
+  const [showFacultyDirectory, setShowFacultyDirectory] = useState(true);
+  const [selectedFacultyDeptId, setSelectedFacultyDeptId] = useState<string>('dept_sport_business_management');
 
   useEffect(() => {
     let mounted = true;
@@ -170,6 +203,15 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
       window.removeEventListener('scav-evolution-updated', onUpdate);
     };
   }, []);
+
+  // Autonomously synthesize courses, tests & exams whenever papers or case docs grow
+  useEffect(() => {
+    runAutonomousCurriculumSync({
+      papers: evoState.universityLibrary,
+      caseDocs: activeCase.docs,
+      includeSentFiles: true,
+    });
+  }, [evoState.universityLibrary.length, activeCase.docs.length]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -545,6 +587,74 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
     }
   };
 
+  const handleSelectDiscipline = (dept: DepartmentDiscipline, autoSeek?: boolean) => {
+    setUniQuery(dept.searchQuery || dept.name);
+    setUniLevel(dept.recommendedLevel);
+    setSelectedFacultyDeptId(dept.id);
+    if (autoSeek) {
+      setIsSeekingUni(true);
+      setEvoMsg(null);
+      void seekUniversityMaterialsUnified({
+        query: dept.searchQuery || dept.name,
+        level: dept.recommendedLevel,
+        targetLanguage: uniLang,
+      })
+        .then((res) => {
+          setEvoState(res.state);
+          setEvoMsg(
+            `Ingested ${res.ingested.length} university-level source(s) for "${dept.name}"${
+              res.errors.length ? ` (${res.errors.length} upstream notice(s))` : ''
+            }.`
+          );
+          onRecordAuditNote(`[University Seeker] Ingested ${res.ingested.length} ${dept.recommendedLevel} source(s) for "${dept.name}"`);
+        })
+        .catch((err: any) => {
+          setEvoMsg(err?.message || `Academic search failed for ${dept.name}`);
+        })
+        .finally(() => {
+          setIsSeekingUni(false);
+        });
+    }
+  };
+
+  const handleIngestDirectPapers = (papers: UniversityMaterial[], deptName: string) => {
+    const existingHashes = new Set(evoState.universityLibrary.map((u) => u.sha256));
+    const added = papers.filter((p) => !existingHashes.has(p.sha256));
+    if (added.length === 0) {
+      setEvoMsg(`All curated benchmark papers for "${deptName}" are already in your curriculum library.`);
+      return;
+    }
+    const nextState: ServerEvolutionState = {
+      ...evoState,
+      universityLibrary: [...added, ...evoState.universityLibrary].slice(0, 120),
+      cyclesCompleted: evoState.cyclesCompleted + 1,
+      nervousBus: [
+        {
+          id: 'bus_' + uid(),
+          at: new Date().toISOString(),
+          fromModule: 'university_seeker',
+          toModule: 'learning_and_coach',
+          kind: 'university.ingested' as const,
+          summary: `Curated literature pack added for "${deptName}" (${added.length} benchmark papers).`,
+        },
+        ...evoState.nervousBus,
+      ].slice(0, 150),
+    };
+    saveLocalEvolutionState(nextState);
+    const syncRes = runAutonomousCurriculumSync({
+      papers: nextState.universityLibrary,
+      caseDocs: activeCase.docs,
+      includeSentFiles: true,
+    });
+    setEvoState(nextState);
+    setEvoMsg(
+      `Loaded ${added.length} paper(s) for "${deptName}" · Autonomously added ${syncRes.addedCount} new course/test/exam package(s)!`
+    );
+    onRecordAuditNote(
+      `[University Seeker] Loaded ${added.length} curated paper(s) for ${deptName} (+${syncRes.addedCount} auto curriculum packages)`
+    );
+  };
+
   const handleTranslateMaterial = async (mat: UniversityMaterial) => {
     setTranslatingId(mat.id);
     setEvoMsg(null);
@@ -687,59 +797,53 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Sub-navigation bar */}
-      <div className="p-2 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setSubTab('university')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-              subTab === 'university'
-                ? 'bg-blue-700 text-white'
-                : 'text-stone-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
-            }`}
-          >
-            <GraduationCap className="w-3.5 h-3.5" />
-            University Seeker &amp; Translator ({evoState.universityLibrary.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('evolution')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-              subTab === 'evolution'
-                ? 'bg-blue-700 text-white'
-                : 'text-stone-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
-            }`}
-          >
-            <Activity className="w-3.5 h-3.5" />
-            PR Systems &amp; Self-Build ({evoState.cyclesCompleted})
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('packs')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-              subTab === 'packs'
-                ? 'bg-blue-700 text-white'
-                : 'text-stone-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
-            }`}
-          >
-            <FileJson className="w-3.5 h-3.5" />
-            JSON Upgrade Studio ({packs.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab('diagnosis')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
-              subTab === 'diagnosis'
-                ? 'bg-blue-700 text-white'
-                : 'text-stone-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
-            }`}
-          >
-            <Stethoscope className="w-3.5 h-3.5" />
-            System Diagnosis &amp; Handoff
-          </button>
+      {/* Contextual view header (tabs now live cleanly in the left navigation ecosystems) */}
+      <div className="px-4 py-2.5 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-xs font-bold text-stone-900 dark:text-zinc-100">
+          {subTab === 'university' && (
+            <>
+              <GraduationCap className="w-4 h-4 text-blue-600" />
+              <span>Learn · University &amp; College ({evoState.universityLibrary.length} saved papers)</span>
+            </>
+          )}
+          {subTab === 'school' && (
+            <>
+              <BookOpen className="w-4 h-4 text-emerald-600" />
+              <span>Learn · School (Grades 1–12)</span>
+            </>
+          )}
+          {subTab === 'academy' && (
+            <>
+              <Layers className="w-4 h-4 text-indigo-600" />
+              <span>Learn · Investigation Academy</span>
+            </>
+          )}
+          {subTab === 'evolution' && (
+            <>
+              <Activity className="w-4 h-4 text-blue-600" />
+              <span>Settings &amp; Tools · PR Systems &amp; Self-Build ({evoState.cyclesCompleted})</span>
+            </>
+          )}
+          {subTab === 'packs' && (
+            <>
+              <FileJson className="w-4 h-4 text-blue-600" />
+              <span>Settings &amp; Tools · JSON Upgrade Studio ({packs.length})</span>
+            </>
+          )}
+          {subTab === 'buu_updater' && (
+            <>
+              <Sparkles className="w-4 h-4 text-blue-600" />
+              <span>Settings &amp; Tools · Buu Updater</span>
+            </>
+          )}
+          {subTab === 'diagnosis' && (
+            <>
+              <Stethoscope className="w-4 h-4 text-blue-600" />
+              <span>Settings &amp; Tools · System Diagnosis</span>
+            </>
+          )}
         </div>
-        <span className="text-[11px] font-mono text-stone-500 dark:text-zinc-400 px-2">
+        <span className="text-[11px] font-mono text-stone-500 dark:text-zinc-400">
           Auto-Evolution: {evoState.autoEvolutionEnabled ? 'Active' : 'Paused'} · OS: {evoState.userProfile.preferredOS}
         </span>
       </div>
@@ -761,30 +865,141 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
               <div>
                 <h2 className="text-lg font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-2">
                   <GraduationCap className="w-5 h-5 text-blue-600" />
-                  University Material Seeker, Ingestion &amp; Multi-Language Translator
+                  University &amp; College Global Faculties, Material Seeker &amp; Multi-Language Translator
                 </h2>
                 <p className="text-xs text-stone-500 dark:text-zinc-400 mt-0.5">
-                  Actively retrieves peer-reviewed papers (OpenAlex, Crossref, arXiv, Wikipedia), preserves originals inside the Closed Epistemic Core, translates safely, and compiles study concepts &amp; quizzes.
+                  Browse and search all world faculties &amp; collegiate departments (including Sport Business Management), actively retrieve peer-reviewed papers (OpenAlex, Crossref, arXiv, Wikipedia), create custom faculties, translate safely, and compile study concepts.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => void handleRunEvolutionNow()}
-                disabled={isRunningCycle}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-stone-300 dark:border-zinc-700 rounded-md hover:bg-stone-50 dark:hover:bg-zinc-800 disabled:opacity-50 whitespace-nowrap"
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowFacultyDirectory((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-amber-500/10 dark:bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-400/40 rounded-md hover:bg-amber-500/20 transition-colors whitespace-nowrap"
+                >
+                  <Trophy className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                  {showFacultyDirectory ? 'Hide Faculty Directory' : 'Explore All 12 World Faculties & 80+ Depts'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRunEvolutionNow()}
+                  disabled={isRunningCycle}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold border border-stone-300 dark:border-zinc-700 rounded-md hover:bg-stone-50 dark:hover:bg-zinc-800 disabled:opacity-50 whitespace-nowrap"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isRunningCycle ? 'animate-spin' : ''}`} />
+                  Auto-Seek &amp; Evolve Now
+                </button>
+              </div>
+            </div>
+
+            {/* Quick-Access Discipline Chips */}
+            <div className="pt-2 border-t border-stone-200 dark:border-zinc-800 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-stone-700 dark:text-zinc-300">
+                  World Faculties &amp; Discipline Quick-Picker:
+                </span>
+                <span className="text-[11px] font-mono text-stone-500 dark:text-zinc-400">
+                  12 Global Faculties · 80+ Departments
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const depts = getAllDepartmentsList();
+                    const sm = depts.find((d) => d.id === 'dept_sports_marketing_sponsorship');
+                    if (sm) handleSelectDiscipline(sm, false);
+                  }}
+                  className="px-2.5 py-1 text-xs font-medium rounded-md bg-stone-100 dark:bg-zinc-800 hover:bg-stone-200 dark:hover:bg-zinc-700 text-stone-700 dark:text-zinc-300 transition-colors"
+                >
+                  ⚽ Sports Marketing &amp; Sponsorship
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const depts = getAllDepartmentsList();
+                    const sl = depts.find((d) => d.id === 'dept_sports_law_arbitration');
+                    if (sl) handleSelectDiscipline(sl, false);
+                  }}
+                  className="px-2.5 py-1 text-xs font-medium rounded-md bg-stone-100 dark:bg-zinc-800 hover:bg-stone-200 dark:hover:bg-zinc-700 text-stone-700 dark:text-zinc-300 transition-colors"
+                >
+                  ⚖️ Sports Law &amp; CAS
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const depts = getAllDepartmentsList();
+                    const med = depts.find((d) => d.id === 'dept_sports_medicine_orthopedics');
+                    if (med) handleSelectDiscipline(med, false);
+                  }}
+                  className="px-2.5 py-1 text-xs font-medium rounded-md bg-stone-100 dark:bg-zinc-800 hover:bg-stone-200 dark:hover:bg-zinc-700 text-stone-700 dark:text-zinc-300 transition-colors"
+                >
+                  🏥 Sports Medicine &amp; Orthopedics
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const depts = getAllDepartmentsList();
+                    const fin = depts.find((d) => d.id === 'dept_finance_banking');
+                    if (fin) handleSelectDiscipline(fin, false);
+                  }}
+                  className="px-2.5 py-1 text-xs font-medium rounded-md bg-stone-100 dark:bg-zinc-800 hover:bg-stone-200 dark:hover:bg-zinc-700 text-stone-700 dark:text-zinc-300 transition-colors"
+                >
+                  💼 Corporate Finance
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const depts = getAllDepartmentsList();
+                    const ai = depts.find((d) => d.id === 'dept_computer_science_ai');
+                    if (ai) handleSelectDiscipline(ai, false);
+                  }}
+                  className="px-2.5 py-1 text-xs font-medium rounded-md bg-stone-100 dark:bg-zinc-800 hover:bg-stone-200 dark:hover:bg-zinc-700 text-stone-700 dark:text-zinc-300 transition-colors"
+                >
+                  🤖 Computer Science &amp; AI
+                </button>
+              </div>
+            </div>
+
+            {/* Direct Faculty / Department Dropdown Selector */}
+            <div className="pt-2 border-t border-stone-200 dark:border-zinc-800">
+              <label className="block text-[11px] font-semibold text-stone-600 dark:text-zinc-400 mb-1">
+                Select Discipline From Global Collegiate Catalog:
+              </label>
+              <select
+                value={selectedFacultyDeptId}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setSelectedFacultyDeptId(val);
+                  if (!val) return;
+                  const depts = getAllDepartmentsList();
+                  const found = depts.find((d) => d.id === val);
+                  if (found) handleSelectDiscipline(found, false);
+                }}
+                className="w-full px-3 py-2 text-xs bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md text-stone-800 dark:text-zinc-200 font-medium"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isRunningCycle ? 'animate-spin' : ''}`} />
-                Auto-Seek &amp; Evolve Now
-              </button>
+                <option value="">-- Choose From 12 World Faculties &amp; 80+ Departments --</option>
+                {getMergedGlobalFaculties().map((fac) => (
+                  <optgroup key={fac.id} label={fac.name}>
+                    {fac.departments.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.name} {d.isCustom ? '(Custom Registered)' : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
             </div>
 
             <form onSubmit={handleSeekUniversity} className="grid grid-cols-1 md:grid-cols-12 gap-2.5 pt-2 border-t border-stone-200 dark:border-zinc-800">
-              <input
-                value={uniQuery}
-                onChange={(e) => setUniQuery(e.target.value)}
-                placeholder="Topic, methodology, treaty, or discipline (e.g. sovereign debt restructuring, algorithmic auditing)..."
-                className="md:col-span-6 px-3 py-2 text-xs bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
-              />
+              <div className="md:col-span-6 space-y-1">
+                <input
+                  value={uniQuery}
+                  onChange={(e) => setUniQuery(e.target.value)}
+                  placeholder="Topic, methodology, treaty, or discipline (e.g. macroeconomics, constitutional law, public health, machine learning)..."
+                  className="w-full px-3 py-2 text-xs bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
+                />
+              </div>
               <select
                 value={uniLevel}
                 onChange={(e) => {
@@ -822,6 +1037,21 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
               </button>
             </form>
           </div>
+
+          {/* GLOBAL FACULTY DIRECTORY & CREATOR (courses, tests, exams & profession requirements live inline inside each department) */}
+          <ActiveCurriculumEngineBar
+            preferredScope="faculty"
+            onRecordAuditNote={onRecordAuditNote}
+          />
+          {showFacultyDirectory && (
+            <UniversityFacultiesDirectory
+              onSelectDiscipline={handleSelectDiscipline}
+              onIngestDirectPapers={handleIngestDirectPapers}
+              defaultLevel={mapAcademicLevelToStudyLevel(uniLevel)}
+              onRecordAuditNote={onRecordAuditNote}
+              currentQuery={uniQuery}
+            />
+          )}
 
           {evoState.universityLibrary.length === 0 ? (
             <div className="p-8 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg text-center space-y-2 text-xs text-stone-500">
@@ -963,6 +1193,26 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
       )}
 
       {/* SUB-TAB: PR CLOSED & OPEN SYSTEMS, CONTINUOUS SELF-BUILD & USER ADAPTATION */}
+      {subTab === 'school' && (
+        <section className="space-y-4">
+          <ActiveCurriculumEngineBar
+            preferredScope="school"
+            onRecordAuditNote={onRecordAuditNote}
+          />
+          <SchoolCurriculumDirectory onRecordAuditNote={onRecordAuditNote} />
+        </section>
+      )}
+
+      {subTab === 'academy' && (
+        <section className="space-y-4">
+          <ActiveCurriculumEngineBar
+            preferredScope="balanced"
+            onRecordAuditNote={onRecordAuditNote}
+          />
+          <InvestigationAcademyDirectory onRecordAuditNote={onRecordAuditNote} />
+        </section>
+      )}
+
       {subTab === 'evolution' && (
         <section className="space-y-6">
           {/* Closed vs Open PR Systems */}
@@ -2032,6 +2282,10 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
           </div>
         </div>
       </section>
+      )}
+
+      {subTab === 'buu_updater' && (
+        <BuuUpdaterPanel onRecordAuditNote={onRecordAuditNote} />
       )}
     </div>
   );

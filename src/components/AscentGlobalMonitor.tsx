@@ -28,6 +28,36 @@ const SECTORS: Array<{ id: 'all' | GlobalIntelSector; label: string }> = [
   { id: 'environment', label: 'Environment' },
 ];
 
+function formatBriefText(val: unknown): string {
+  if (typeof val === 'string') return val;
+  if (val == null) return '';
+  if (typeof val === 'number' || typeof val === 'boolean') return String(val);
+  if (Array.isArray(val)) return val.map(formatBriefText).filter(Boolean).join('; ');
+  if (typeof val === 'object') {
+    const obj = val as Record<string, unknown>;
+    if (typeof obj.question === 'string') {
+      const ctx = typeof obj.context === 'string' && obj.context.trim() ? ` — ${obj.context.trim()}` : '';
+      return `${obj.question.trim()}${ctx}`;
+    }
+    const topic = typeof obj.topic === 'string' ? obj.topic.trim() : '';
+    const summary =
+      typeof obj.summary === 'string'
+        ? obj.summary.trim()
+        : typeof obj.finding === 'string'
+        ? obj.finding.trim()
+        : '';
+    const specs = Array.isArray(obj.specialists)
+      ? obj.specialists.map(formatBriefText).filter(Boolean).join(', ')
+      : '';
+    if (topic || summary) {
+      const head = topic ? (specs ? `${topic} (${specs})` : topic) : specs ? `(${specs})` : '';
+      return head && summary ? `${head}: ${summary}` : head || summary;
+    }
+    return Object.values(obj).map(formatBriefText).filter(Boolean).join(' — ');
+  }
+  return String(val);
+}
+
 export const AscentGlobalMonitor: React.FC<Props> = ({
   state,
   activeCaseId,
@@ -241,32 +271,32 @@ export const AscentGlobalMonitor: React.FC<Props> = ({
 
         {latestBrief && (
           <div className="space-y-4 text-xs">
-            {latestBrief.sharedSourceRepetitionWarnings.length > 0 && (
+            {(latestBrief.sharedSourceRepetitionWarnings || []).length > 0 && (
               <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-amber-900 dark:text-amber-200 space-y-1">
                 <div className="font-semibold flex items-center gap-1.5">
                   <AlertTriangle className="w-4 h-4" />
                   Shared-Source Repetition Warnings
                 </div>
                 {latestBrief.sharedSourceRepetitionWarnings.map((w, i) => (
-                  <div key={i}>• {w}</div>
+                  <div key={i}>• {formatBriefText(w)}</div>
                 ))}
               </div>
             )}
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <div className="p-3 rounded-lg border border-[#E2E8F0] dark:border-[#2A2E39] space-y-1.5">
-                <div className="font-semibold text-[#089981]">Agreements ({latestBrief.agreements.length})</div>
-                {latestBrief.agreements.map((a, i) => (
-                  <div key={i} className="text-slate-700 dark:text-slate-300">• {a}</div>
+                <div className="font-semibold text-[#089981]">Agreements ({(latestBrief.agreements || []).length})</div>
+                {(latestBrief.agreements || []).map((a, i) => (
+                  <div key={i} className="text-slate-700 dark:text-slate-300">• {formatBriefText(a)}</div>
                 ))}
               </div>
               <div className="p-3 rounded-lg border border-[#E2E8F0] dark:border-[#2A2E39] space-y-1.5">
-                <div className="font-semibold text-[#F23645]">Preserved Disagreements ({latestBrief.disagreements.length})</div>
-                {latestBrief.disagreements.length === 0 ? (
+                <div className="font-semibold text-[#F23645]">Preserved Disagreements ({(latestBrief.disagreements || []).length})</div>
+                {(latestBrief.disagreements || []).length === 0 ? (
                   <div className="text-slate-500">No inter-agent dissent recorded in this cycle.</div>
                 ) : (
-                  latestBrief.disagreements.map((d, i) => (
-                    <div key={i} className="text-slate-700 dark:text-slate-300">• {d}</div>
+                  (latestBrief.disagreements || []).map((d, i) => (
+                    <div key={i} className="text-slate-700 dark:text-slate-300">• {formatBriefText(d)}</div>
                   ))
                 )}
               </div>
@@ -275,20 +305,20 @@ export const AscentGlobalMonitor: React.FC<Props> = ({
                   <Shield className="w-3.5 h-3.5 text-[#2962FF]" />
                   Unresolved Questions
                 </div>
-                {latestBrief.unresolvedQuestions.map((q, i) => (
-                  <div key={i} className="text-slate-700 dark:text-slate-300">• {q}</div>
+                {(latestBrief.unresolvedQuestions || []).map((q, i) => (
+                  <div key={i} className="text-slate-700 dark:text-slate-300">• {formatBriefText(q)}</div>
                 ))}
               </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5">
-              {latestBrief.specialists.map((sp) => (
+              {(latestBrief.specialists || []).map((sp, spIdx) => (
                 <div
-                  key={sp.role}
+                  key={`${sp.role || 'sp'}_${spIdx}`}
                   className="p-3 rounded-lg border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722] space-y-1"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-900 dark:text-white">{sp.title}</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">{formatBriefText(sp.title)}</span>
                     <span
                       className={`font-mono-tabular uppercase text-[10px] font-semibold ${
                         sp.stance === 'supportive'
@@ -298,11 +328,11 @@ export const AscentGlobalMonitor: React.FC<Props> = ({
                           : 'text-[#D97706]'
                       }`}
                     >
-                      {sp.stance.replace('_', ' ')}
+                      {String(sp.stance || 'cautious').replace('_', ' ')}
                     </span>
                   </div>
-                  <p className="text-slate-700 dark:text-slate-300">{sp.finding}</p>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Uncertainty: {sp.uncertainty}</div>
+                  <p className="text-slate-700 dark:text-slate-300">{formatBriefText(sp.finding)}</p>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">Uncertainty: {formatBriefText(sp.uncertainty)}</div>
                 </div>
               ))}
             </div>

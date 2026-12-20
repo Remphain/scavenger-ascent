@@ -15,15 +15,118 @@ import type {
   TradingTimeframe,
 } from '../src/types/ascent.ts';
 import { appendAscentAudit, ascentUid, upsertAscentAlert } from './ascentCore.ts';
+import { getStrategyDirectionAtBar } from '../src/lib/tradingStrategyEngine.ts';
 
 const TF_TO_YAHOO: Record<TradingTimeframe, { interval: string; range: string }> = {
-  '1m': { interval: '1m', range: '1d' },
+  '1m': { interval: '1m', range: '5d' },
   '5m': { interval: '5m', range: '5d' },
   '15m': { interval: '15m', range: '5d' },
   '1h': { interval: '60m', range: '1mo' },
   '4h': { interval: '60m', range: '3mo' },
   '1d': { interval: '1d', range: '1y' },
 };
+
+const TF_TO_DERIV_GRANULARITY: Record<TradingTimeframe, number> = {
+  '1m': 60,
+  '5m': 300,
+  '15m': 900,
+  '1h': 3600,
+  '4h': 14400,
+  '1d': 86400,
+};
+
+const DERIV_PUBLIC_WS = 'wss://api.derivws.com/trading/v1/options/ws/public';
+
+async function fetchDerivSyntheticCandles(
+  derivSymbol: string,
+  timeframe: TradingTimeframe,
+  count = 260
+): Promise<OhlcvBar[]> {
+  const granularity = TF_TO_DERIV_GRANULARITY[timeframe] || 3600;
+  return new Promise<OhlcvBar[]>((resolve, reject) => {
+    if (typeof WebSocket !== 'function') {
+      reject(new Error('WebSocket runtime unavailable for Deriv synthetics feed.'));
+      return;
+    }
+    let settled = false;
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(DERIV_PUBLIC_WS);
+    } catch (e: any) {
+      reject(new Error(`Deriv WebSocket init failed: ${e?.message || e}`));
+      return;
+    }
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try {
+        ws.close();
+      } catch {
+        // ignore close errors
+      }
+      fn();
+    };
+    const timer = setTimeout(() => {
+      finish(() => reject(new Error(`Deriv synthetics feed timed out for ${derivSymbol}.`)));
+    }, 9000);
+
+    ws.onopen = () => {
+      try {
+        ws.send(
+          JSON.stringify({
+            ticks_history: derivSymbol,
+            count,
+            end: 'latest',
+            style: 'candles',
+            granularity,
+          })
+        );
+      } catch (e: any) {
+        finish(() => reject(new Error(`Deriv send failed: ${e?.message || e}`)));
+      }
+    };
+
+    ws.onmessage = (ev) => {
+      try {
+        const data: any = JSON.parse(String(ev.data));
+        if (data?.error) {
+          finish(() => reject(new Error(`Deriv API error: ${data.error.message || 'Unknown error'}`)));
+          return;
+        }
+        const rawCandles: any[] = Array.isArray(data?.candles) ? data.candles : [];
+        const bars: OhlcvBar[] = rawCandles
+          .filter(
+            (c) =>
+              Number.isFinite(Number(c?.open)) &&
+              Number.isFinite(Number(c?.high)) &&
+              Number.isFinite(Number(c?.low)) &&
+              Number.isFinite(Number(c?.close)) &&
+              Number.isFinite(Number(c?.epoch))
+          )
+          .map((c) => ({
+            time: new Date(Number(c.epoch) * 1000).toISOString(),
+            open: Number(Number(c.open).toFixed(4)),
+            high: Number(Number(c.high).toFixed(4)),
+            low: Number(Number(c.low).toFixed(4)),
+            close: Number(Number(c.close).toFixed(4)),
+            volume: Math.max(1, Math.round(Math.abs(Number(c.high) - Number(c.low)) * 100)),
+          }));
+        if (!bars.length) {
+          finish(() => reject(new Error(`No synthetic candles returned for ${derivSymbol}.`)));
+          return;
+        }
+        finish(() => resolve(bars));
+      } catch (e: any) {
+        finish(() => reject(new Error(`Deriv candle parse error: ${e?.message || e}`)));
+      }
+    };
+
+    ws.onerror = () => {
+      finish(() => reject(new Error(`Deriv public WebSocket connection failed for ${derivSymbol}.`)));
+    };
+  });
+}
 
 function resampleTo4h(hourly: OhlcvBar[]): OhlcvBar[] {
   const out: OhlcvBar[] = [];
@@ -66,6 +169,42 @@ export async function fetchMarketFeed(
       bars: state.marketFeeds[sym]?.bars || [],
       error: 'Market feed polling is turned off in Settings & Permissions.',
     };
+  }
+
+  // Route 24/7 Deriv Synthetic Indices directly to the live Deriv public WebSocket
+  if (inst?.assetClass === 'synthetic' || inst?.derivSymbol) {
+    const derivSymbol = inst.derivSymbol || sym;
+    try {
+      const bars = await fetchDerivSyntheticCandles(derivSymbol, timeframe, 260);
+      const feed: MarketFeedResult = {
+        instrument: sym,
+        timeframe,
+        status: 'live',
+        provider: `Deriv 24/7 Synthetics (${derivSymbol})`,
+        retrievedAt: now,
+        bars,
+        note: 'Live 24/7 synthetic index feed (active on weekends & holidays). Simulation/analysis only.',
+      };
+      state.marketFeeds[sym] = feed;
+      state.marketFeeds[`${sym}_${timeframe}`] = feed;
+      appendAscentAudit(state, 'trading', `Fetched ${feed.bars.length} real 24/7 ${timeframe} bars for ${sym} from Deriv (${derivSymbol}).`);
+      return feed;
+    } catch (err: any) {
+      const errMsg = err?.message || String(err);
+      const failed: MarketFeedResult = {
+        instrument: sym,
+        timeframe,
+        status: 'unavailable',
+        provider: `Deriv 24/7 Synthetics (${derivSymbol})`,
+        retrievedAt: now,
+        bars: state.marketFeeds[`${sym}_${timeframe}`]?.bars || state.marketFeeds[sym]?.bars || [],
+        error: `Deriv synthetic feed unavailable (${errMsg}).`,
+      };
+      state.marketFeeds[sym] = failed;
+      state.marketFeeds[`${sym}_${timeframe}`] = failed;
+      appendAscentAudit(state, 'trading', `Deriv synthetic feed failed for ${sym} (${timeframe}): ${errMsg}`);
+      return failed;
+    }
   }
 
   const tfSpec = TF_TO_YAHOO[timeframe] || TF_TO_YAHOO['1h'];
@@ -117,16 +256,25 @@ export async function fetchMarketFeed(
       throw new Error(`No OHLCV bars returned by feed for ${ticker}.`);
     }
 
+    const slicedBars = finalBars.slice(-260);
+    const lastBarTime = slicedBars[slicedBars.length - 1]?.time;
+    const ageHours = lastBarTime ? (Date.now() - Date.parse(lastBarTime)) / 3600_000 : 0;
+    const marketClosedNote =
+      ageHours > 4
+        ? `Market likely closed (weekend/holiday) — latest completed bar is ${new Date(lastBarTime).toUTCString()}.`
+        : 'Public market feed proxy for analytical & simulation use only.';
+
     const feed: MarketFeedResult = {
       instrument: sym,
       timeframe,
       status: 'live',
       provider: `Yahoo Finance (${ticker})`,
       retrievedAt: now,
-      bars: finalBars.slice(-260),
-      note: 'Public market feed proxy for analytical & simulation use only.',
+      bars: slicedBars,
+      note: marketClosedNote,
     };
     state.marketFeeds[sym] = feed;
+    state.marketFeeds[`${sym}_${timeframe}`] = feed;
     appendAscentAudit(state, 'trading', `Fetched ${feed.bars.length} real ${timeframe} bars for ${sym} from ${feed.provider}.`);
     return feed;
   } catch (err: any) {
@@ -431,53 +579,7 @@ function generateSignalForStrategy(
   idx: number,
   strategy: TradingStrategyType
 ): 'long' | 'short' | null {
-  if (idx < 25) return null;
-  const win = bars.slice(idx - 20, idx + 1);
-  const cur = bars[idx];
-  const prev = bars[idx - 1];
-  const prev2 = bars[idx - 2];
-  const sma20 = win.reduce((s, b) => s + b.close, 0) / win.length;
-  const sma8 = win.slice(-8).reduce((s, b) => s + b.close, 0) / 8;
-  const hi15 = Math.max(...win.slice(-16, -1).map((b) => b.high));
-  const lo15 = Math.min(...win.slice(-16, -1).map((b) => b.low));
-  const eq = (hi15 + lo15) / 2;
-
-  switch (strategy) {
-    case 'trend_following':
-    case 'momentum':
-      if (sma8 > sma20 && cur.close > prev.high) return 'long';
-      if (sma8 < sma20 && cur.close < prev.low) return 'short';
-      return null;
-    case 'breakout':
-      if (cur.close > hi15) return 'long';
-      if (cur.close < lo15) return 'short';
-      return null;
-    case 'mean_reversion':
-      if (cur.close < lo15 + (hi15 - lo15) * 0.15 && cur.close > cur.open) return 'long';
-      if (cur.close > hi15 - (hi15 - lo15) * 0.15 && cur.close < cur.open) return 'short';
-      return null;
-    case 'ict_liquidity_sweep':
-    case 'ict_eqh_eql':
-      if (cur.low < lo15 && cur.close > lo15) return 'long';
-      if (cur.high > hi15 && cur.close < hi15) return 'short';
-      return null;
-    case 'ict_fvg':
-      if (prev2.high < cur.low && sma8 >= sma20) return 'long';
-      if (prev2.low > cur.high && sma8 <= sma20) return 'short';
-      return null;
-    case 'ict_premium_discount':
-      if (cur.close < eq && cur.close > prev.close && sma8 > sma20) return 'long';
-      if (cur.close > eq && cur.close < prev.close && sma8 < sma20) return 'short';
-      return null;
-    case 'ict_bos_choch':
-    case 'ict_order_block':
-    case 'ict_smt_divergence':
-    case 'ict_market_maker':
-    default:
-      if (cur.close > prev.high && prev.close < prev.open && cur.close > sma20) return 'long';
-      if (cur.close < prev.low && prev.close > prev.open && cur.close < sma20) return 'short';
-      return null;
-  }
+  return getStrategyDirectionAtBar(bars, idx, strategy);
 }
 
 interface SimulatedTrade {
