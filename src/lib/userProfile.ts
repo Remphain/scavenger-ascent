@@ -26,6 +26,29 @@ export function saveUserProfile(profile: UserProfile): void {
     localStorage.setItem(USER_PROFILE_KEY, JSON.stringify(toSave));
     window.dispatchEvent(new CustomEvent('scav-user-profile-changed', { detail: toSave }));
   } catch {
-    // Ignore quota issues
+    // Ignore quota / sandbox issues
   }
+}
+
+export function getAndreInformalGreeting(profile: UserProfile): string {
+  const name = (profile.preferredName || '').trim();
+  const gender = profile.gender;
+  const heritage = profile.heritage;
+
+  if (heritage === 'xhosa' && gender === 'female') {
+    return name ? `Molo mfazi, ${name}!` : 'Molo mfazi!';
+  }
+  if (heritage === 'xhosa' && gender === 'male') {
+    return name ? `Ekse ${name}!` : 'Exeee!';
+  }
+  if (heritage === 'coloured' && gender === 'female') {
+    return name ? `Hello Meisie, ${name}!` : 'Hello Meisie!';
+  }
+  if (heritage === 'coloured' && gender === 'male') {
+    return name ? `Ahoy Bru, ${name}!` : 'Ahoy Bru!';
+  }
+  if (heritage === 'white' && gender === 'male') {
+    return name ? `Howzit, ${name}!` : 'Howzit!';
+  }
+  return name ? `Hi ${name}, I'm Andre.` : "Hi, I'm Andre.";
 }

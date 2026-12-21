@@ -26,6 +26,7 @@ export default defineConfig(() => {
             .replace(/<link\b[^>]*href=["']https?:\/\/fonts\.[^"']*["'][^>]*>\s*/gi, '')
             .replace(/<link\b[^>]*rel=["']preconnect["'][^>]*>\s*/gi, '')
             .replace(/<link\b[^>]*rel=["'](?:apple-touch-icon|icon|manifest)["'][^>]*>\s*/gi, '');
+          const storageShim = `<script>/*scav-storage-shim*/(function(){function mk(){var d={};return{getItem:function(k){return Object.prototype.hasOwnProperty.call(d,k)?d[k]:null},setItem:function(k,v){d[k]=String(v)},removeItem:function(k){delete d[k]},clear:function(){d={}},key:function(i){return Object.keys(d)[i]||null},get length(){return Object.keys(d).length}}}['localStorage','sessionStorage'].forEach(function(n){var ok=true;try{var s=window[n];s.setItem('__scavt','1');s.removeItem('__scavt')}catch(e){ok=false}if(!ok){try{Object.defineProperty(window,n,{value:mk(),configurable:true})}catch(e){}}});try{navigator.serviceWorker;}catch(e){try{var sw={register:function(){return Promise.reject(new Error('sw off'))},getRegistrations:function(){return Promise.resolve([])},getRegistration:function(){return Promise.resolve(undefined)},addEventListener:function(){},removeEventListener:function(){},ready:new Promise(function(){}),controller:null};Object.defineProperty(Navigator.prototype,'serviceWorker',{get:function(){return sw},configurable:true})}catch(e2){}}try{window.indexedDB}catch(e){}})();</script>`;
           // Runtime detection: default safely to standalone on file://, probe Express proxy otherwise
           const probeScript = `<script>
 (function(){
@@ -56,7 +57,7 @@ export default defineConfig(() => {
   })();
 })();
 </script>`;
-          out = out.replace('<head>', '<head>\n    ' + probeScript);
+          out = out.replace('<head>', '<head>\n    ' + storageShim + '\n    ' + probeScript);
           return out;
         },
         closeBundle(error?: Error) {

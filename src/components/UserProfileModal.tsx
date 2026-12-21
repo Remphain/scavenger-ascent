@@ -13,8 +13,8 @@ import {
   ExternalLink,
   Trash2,
 } from 'lucide-react';
-import type { UserProfile } from '../types/investigation.ts';
-import { loadUserProfile, saveUserProfile } from '../lib/userProfile.ts';
+import type { UserGender, UserHeritage, UserProfile } from '../types/investigation.ts';
+import { getAndreInformalGreeting, loadUserProfile, saveUserProfile } from '../lib/userProfile.ts';
 import { downloadStandaloneApkHtml, getShareableAppUrl } from '../lib/apkHtmlExport.ts';
 
 interface Props {
@@ -26,6 +26,8 @@ interface Props {
 export const UserProfileModal: React.FC<Props> = ({ open, onClose, onResetToCleanSlate }) => {
   const [profile, setProfile] = useState<UserProfile>(loadUserProfile);
   const [preferredName, setPreferredName] = useState(profile.preferredName || '');
+  const [gender, setGender] = useState<UserGender | ''>(profile.gender || '');
+  const [heritage, setHeritage] = useState<UserHeritage | ''>(profile.heritage || '');
   const [roleOrCallsign, setRoleOrCallsign] = useState(profile.roleOrCallsign || '');
   const [agencyOrDesk, setAgencyOrDesk] = useState(profile.agencyOrDesk || '');
   const [savedSuccess, setSavedSuccess] = useState(false);
@@ -39,6 +41,8 @@ export const UserProfileModal: React.FC<Props> = ({ open, onClose, onResetToClea
       const p = loadUserProfile();
       setProfile(p);
       setPreferredName(p.preferredName || '');
+      setGender(p.gender || '');
+      setHeritage(p.heritage || '');
       setRoleOrCallsign(p.roleOrCallsign || '');
       setAgencyOrDesk(p.agencyOrDesk || '');
       setSavedSuccess(false);
@@ -47,10 +51,18 @@ export const UserProfileModal: React.FC<Props> = ({ open, onClose, onResetToClea
 
   if (!open) return null;
 
+  const previewGreeting = getAndreInformalGreeting({
+    preferredName,
+    gender: gender || undefined,
+    heritage: heritage || undefined,
+  });
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     const updated: UserProfile = {
       preferredName: preferredName.trim(),
+      gender: gender || undefined,
+      heritage: heritage || undefined,
       roleOrCallsign: roleOrCallsign.trim() || undefined,
       agencyOrDesk: agencyOrDesk.trim() || undefined,
       registeredAt: profile.registeredAt || new Date().toISOString(),
@@ -163,6 +175,46 @@ export const UserProfileModal: React.FC<Props> = ({ open, onClose, onResetToClea
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                Gender (for Andre&apos;s greeting)
+              </label>
+              <select
+                value={gender}
+                onChange={(e) => setGender(e.target.value as UserGender | '')}
+                className="w-full px-3.5 py-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#131722] text-slate-900 dark:text-white focus:outline-none focus:border-[#2962FF]"
+              >
+                <option value="">Prefer not to say</option>
+                <option value="male">Male</option>
+                <option value="female">Female</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                Background / Culture (Optional)
+              </label>
+              <select
+                value={heritage}
+                onChange={(e) => setHeritage(e.target.value as UserHeritage | '')}
+                className="w-full px-3.5 py-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#131722] text-slate-900 dark:text-white focus:outline-none focus:border-[#2962FF]"
+              >
+                <option value="">Prefer not to say</option>
+                <option value="xhosa">Xhosa</option>
+                <option value="coloured">Coloured</option>
+                <option value="white">White</option>
+                <option value="zulu">Zulu</option>
+                <option value="sotho">Sotho</option>
+                <option value="other">Other</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="p-2.5 rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/50 text-xs text-blue-900 dark:text-blue-200">
+            <span className="font-semibold">Andre&apos;s greeting:</span> &ldquo;{previewGreeting}&rdquo;
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
                 Role / Title (Optional)
               </label>
               <input
@@ -223,8 +275,8 @@ export const UserProfileModal: React.FC<Props> = ({ open, onClose, onResetToClea
                   <Smartphone className="w-4 h-4 text-emerald-600" />
                   Pre-Signed Android APK
                 </div>
-                <div className="text-[11px] text-slate-500">
-                  Ready to install directly on any Android phone (no builder needed).
+                <div className="text-[11px] text-amber-700 dark:text-amber-400">
+                  Note: Use the <strong>Direct Web App Link</strong> below (Add to Home Screen) for instant 1-tap phone install. The packaged .apk download is a web-wrapper template, not a Gradle-compiled Android binary.
                 </div>
               </div>
               <button
@@ -234,7 +286,7 @@ export const UserProfileModal: React.FC<Props> = ({ open, onClose, onResetToClea
                 className="px-3 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-colors whitespace-nowrap flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50"
               >
                 <Download className="w-3.5 h-3.5" />
-                {isCompilingApk ? 'Packaging APK...' : 'Download Ready APK'}
+                {isCompilingApk ? 'Packaging...' : 'Download Bundle'}
               </button>
             </div>
             {apkError && <div className="text-xs text-red-600 dark:text-red-400">{apkError}</div>}

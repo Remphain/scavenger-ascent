@@ -57,28 +57,32 @@ export function usePWAInstall() {
 
     // Monitor PWA service worker updates so new hosted releases arrive without a new QR code
     let swReg: ServiceWorkerRegistration | undefined;
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker
-        .getRegistration()
-        .then((reg) => {
-          if (!reg) return;
-          swReg = reg;
-          if (reg.waiting) {
-            setWaitingWorker(reg.waiting);
-            setUpdateAvailable(true);
-          }
-          reg.addEventListener('updatefound', () => {
-            const nw = reg.installing;
-            if (!nw) return;
-            nw.addEventListener('statechange', () => {
-              if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-                setWaitingWorker(nw);
-                setUpdateAvailable(true);
-              }
+    try {
+      const sw = typeof navigator !== 'undefined' && 'serviceWorker' in navigator ? navigator.serviceWorker : null;
+      if (sw && typeof sw.getRegistration === 'function') {
+        sw.getRegistration()
+          .then((reg) => {
+            if (!reg) return;
+            swReg = reg;
+            if (reg.waiting) {
+              setWaitingWorker(reg.waiting);
+              setUpdateAvailable(true);
+            }
+            reg.addEventListener('updatefound', () => {
+              const nw = reg.installing;
+              if (!nw) return;
+              nw.addEventListener('statechange', () => {
+                if (nw.state === 'installed' && sw.controller) {
+                  setWaitingWorker(nw);
+                  setUpdateAvailable(true);
+                }
+              });
             });
-          });
-        })
-        .catch(() => {});
+          })
+          .catch(() => {});
+      }
+    } catch {
+      // Service worker disabled in sandboxed/restricted WebView
     }
 
     return () => {
@@ -101,9 +105,11 @@ export function usePWAInstall() {
   };
 
   const checkForUpdate = async (): Promise<boolean> => {
-    if (!('serviceWorker' in navigator)) return false;
     try {
-      const reg = await navigator.serviceWorker.getRegistration();
+      if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return false;
+      const sw = navigator.serviceWorker;
+      if (!sw || typeof sw.getRegistration !== 'function') return false;
+      const reg = await sw.getRegistration();
       if (!reg) return false;
       await reg.update();
       if (reg.waiting) {

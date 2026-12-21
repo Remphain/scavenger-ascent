@@ -339,7 +339,7 @@ export const QuickFindModal: React.FC<QuickFindModalProps> = ({
       category: 'Actions',
       title: 'Learn · Investigation Academy',
       subtitle: 'SCAV, PANOPTIC & WIT evidence methods courses, tests, exams & requirements',
-      keywords: 'learn investigation academy scav panoptic wit evidence grading courses tests exams profession requirements',
+      keywords: 'learn investigation academy scav panoptic wit evidence grading courses tests exams progression requirements',
       run: () => onNavigate('upgrades', { upgradeSubTab: 'academy' }),
     });
     pushEntry({

@@ -193,7 +193,11 @@ export function stripTheatricalFormatting(raw: string): string {
     // Pure slugline line
     if (/^(?:INT\.|EXT\.|INT\.\/EXT\.|I\/E\.)\s+/i.test(trimmed)) continue;
     // Camera / revision transitions
-    if (/^(?:FADE IN|FADE OUT|CUT TO|SMASH CUT|DISSOLVE TO|CONTINUED|MORE):?$/i.test(trimmed)) {
+    if (
+      /^(?:FADE(?:\s+(?:IN|OUT|TO))?|CUT(?:\s+TO)?|SMASH\s+CUT|MATCH\s+CUT|DISSOLVE(?:\s+TO)?|BACK\s+TO|INTERCUT|CONTINUED|MORE|WE\s+(?:SEE|HEAR)|INSERT|CLOSE\s+ON|ANGLE\s+ON|IN\s+THE\s+RING):?\s*$/i.test(
+        trimmed
+      )
+    ) {
       continue;
     }
     // Standalone parenthetical stage direction: (beat), (quietly, looking up)
@@ -304,8 +308,9 @@ export function inferAdaptiveStyle(params: {
     msg.includes('?') &&
     /\b(what do you think|how does|why would|could it|do you reckon|reckon)\b/i.test(msgLower);
 
-  const hasScreenplayScript =
-    /dramatic_screenplay|AUTO-SELECTED SCRIPT|CROSS-REFERENCED CONNECTIONS|AI-EXTRACTED REFERENCE/i.test(
+  const hasMatchedLibraryContext =
+    matchedCount > 0 ||
+    /MATCHED REFERENCE MATERIAL|REFERENCE LIBRARY SUMMARY|AUTO-SELECTED SCRIPT|CROSS-REFERENCED CONNECTIONS|AI-EXTRACTED REFERENCE/i.test(
       langCtx
     );
   const hasInformalScript =
@@ -316,9 +321,9 @@ export function inferAdaptiveStyle(params: {
   const cues: string[] = [];
 
   if (matchedCount > 0) {
-    mode = 'screenplay-aware';
-    intensity = 78;
-    cues.push('cross-referenced script match');
+    mode = 'balanced';
+    intensity = 72;
+    cues.push('relevant reference match');
   } else if (hasCasualMarkers && !hasAnalyticalMarkers) {
     mode = 'witty';
     intensity = 74;
@@ -335,10 +340,10 @@ export function inferAdaptiveStyle(params: {
     mode = 'curious';
     intensity = 65;
     cues.push('open exploratory question');
-  } else if (hasScreenplayScript || hasInformalScript) {
-    mode = 'screenplay-aware';
-    intensity = 68;
-    cues.push('cross-script voice');
+  } else if (hasMatchedLibraryContext || hasInformalScript) {
+    mode = 'balanced';
+    intensity = 64;
+    cues.push('natural reference-aware voice');
   } else if (words.length <= 12 && !hasAnalyticalMarkers) {
     mode = 'balanced';
     intensity = 66;
@@ -348,30 +353,30 @@ export function inferAdaptiveStyle(params: {
   }
 
   if (matchedCount > 0) {
-    intensity = Math.min(86, intensity + 6);
+    intensity = Math.min(82, intensity + 4);
   }
   if (hasCasualMarkers && mode !== 'witty') {
     cues.push('warm everyday register');
   }
 
   const labelDesc =
-    mode === 'screenplay-aware'
-      ? 'in-kind & cross-referenced'
-      : mode === 'witty'
-        ? 'warm & playful'
-        : mode === 'reflective'
-          ? 'reflective & patient'
-          : mode === 'direct'
-            ? 'direct & clear'
-            : mode === 'curious'
-              ? 'curious & conversational'
+    mode === 'witty'
+      ? 'warm & playful'
+      : mode === 'reflective'
+        ? 'reflective & patient'
+        : mode === 'direct'
+          ? 'direct & clear'
+          : mode === 'curious'
+            ? 'curious & conversational'
+            : matchedCount > 0
+              ? 'natural & reference-aware'
               : 'balanced & natural';
 
   return {
     mode,
     intensity,
     styleLabel: `Auto · ${labelDesc} (${intensity}%)`,
-    styleGuidance: `Automatically detected conversational style (${cues.join(', ')} -> ${mode} at ${intensity}/100): ${STUDIO_MODE_DESCRIPTIONS[mode]} Match the user's length, warmth, humor, and everyday phrasing in natural direct prose—especially if they speak briefly or struggle for formal words—without roleplaying scenes or announcing that you are adapting.`,
+    styleGuidance: `Automatically detected conversational style (${cues.join(', ')} -> ${mode} at ${intensity}/100): ${STUDIO_MODE_DESCRIPTIONS[mode]} Match the user's length, warmth, and everyday phrasing in plain, direct conversational prose. NEVER use screenplay formatting, scene headings (INT./EXT.), camera cues, speaker labels, or stage directions unless the user explicitly asks you to write a screenplay.`,
     isAuto: true,
   };
 }

@@ -1,5 +1,6 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import JSZip from 'jszip';
 import type {
   AdreCrossSourceProfile,
   AdreNarrativeProfile,
@@ -28,7 +29,51 @@ const STOPWORDS = new Set([
   'greetings', 'hello', 'hey', 'morning', 'afternoon', 'evening', 'howzit', 'thanks', 'thank',
   'please', 'okay', 'yeah', 'yes', 'continued', 'revision', 'revisions', 'every', 'yellow',
   'blue', 'pink', 'draft', 'shooting', 'script', 'omitted',
+  // Office / ZIP / XML artifact noise
+  'xmlpk', 'relspk', 'rels', 'workbook', 'docprops', 'worksheets', 'worksheet', 'sheet1',
+  'sheet2', 'sheet3', 'sharedstrings', 'contenttypes', 'types', 'xlstyles', 'pkxl', 'styles',
+  'xmlns', 'override', 'relationship', 'relationships', 'partname', 'contenttype', 'shared',
+  'strings', 'core', 'props', 'theme', 'theme1', 'customxml', 'calcchain',
+  // Common Afrikaans / study-guide boilerplate words
+  'van', 'die', 'het', 'nie', 'een', 'vir', 'met', 'oor', 'wat', 'ook', 'kan', 'word',
+  'uit', 'maar', 'tot', 'aan', 'hulle', 'hierdie', 'daardie', 'activity', 'memorandum',
+  'question', 'questions', 'answer', 'answers', 'chapter', 'section', 'figure', 'table',
+  'step', 'hint', 'example', 'note', 'notes', 'page', 'pages', 'grade', 'grades',
 ]);
+
+const NON_SPEAKER_CUE_RE =
+  /^(?:FADE(?:\s+(?:IN|OUT|TO))?|CUT(?:\s+TO)?|SMASH\s+CUT|MATCH\s+CUT|JUMP\s+CUT|DISSOLVE(?:\s+TO)?|WIPE\s+TO|CROSS\s+DISSOLVE|BACK\s+TO|INTERCUT|MONTAGE|SERIES\s+OF\s+SHOTS|WE\s+(?:SEE|HEAR|FOLLOW|MOVE|PULL|PUSH)|CLOSE\s+(?:ON|UP)|ANGLE\s+ON|OVER\s+ON|POV|INSERT|SUPER|TITLE|CARD|END|THE\s+END|CONTINUED|CONT'?D|MORE|LATER|MOMENTS\s+LATER|TIME\s+CUT|FLASHBACK|FLASHFORWARD|BEGIN|INT|EXT|INT\.\/EXT|I\/E|IN\s+THE\s+RING|CHAPTER|SECTION|PAGE|PART|UNIT|MODULE|ACTIVITY|EXERCISE|QUESTION|ANSWER|MEMORANDUM|MARKING\s+GUIDELINE|TABLE\s+OF\s+CONTENTS|CONTENTS|INDEX|APPENDIX|GLOSSARY|BIBLIOGRAPHY|REFERENCES|INTRODUCTION|CONCLUSION|SUMMARY|HINT|STEP|EXAMPLE|NOTE|NOTES|FIGURE|TABLE|WARNING|CAUTION|IMPORTANT|ISIXHOSA|ISIZULU|ISINDEBELE|SESOTHO|SETSWANA|SEPEDI|SISWATI|TSHIVENDA|XITSONGA|AFRIKAANS|ENGLISH|HOME\s+LANGUAGE|FIRST\s+ADDITIONAL|SECOND\s+ADDITIONAL|IZIHLOMELELO|ISIGABA|UMTHOMBO|IMPENDULO|UMBUZO|ISAHLUKO|INGENISO|ISIPHELO|ISIXHOSA\s+HL|ISIZULU\s+HL|CAPS|DBE|NSC|FET|GET)\b/i;
+
+function isValidSpeakerCue(rawName: string): boolean {
+  const cleaned = rawName.replace(/\s*\([^)]+\)$/, '').replace(/[:\s]+$/, '').trim();
+  if (!cleaned || cleaned.length < 3 || cleaned.length > 26) return false;
+  if (!/[A-Z]{2,}/.test(cleaned)) return false;
+  if (/^\d/.test(cleaned) || /^[\W_]+$/.test(cleaned)) return false;
+  if (NON_SPEAKER_CUE_RE.test(cleaned)) return false;
+  // Reject abbreviations like "BN", "DR", "PG", "NO", "ST", "MTG", "PDF"
+  if (/^[A-Z]{1,2}$/.test(cleaned)) return false;
+  if (/^(?:MTG|PDF|TXT|DOC|DOCX|XLS|XLSX|ISBN|ISSN|DOI|URL|HTTP|HTTPS|WWW|HTML|JSON|XML|CSV|SASL|DBE|IEB|NSC|NQF|SAQA|SADC|CAT|EGD|EMS|FAL|SAL|HL)$/.test(cleaned)) return false;
+  // Reject headings with too many words (speakers are typically 1-3 words)
+  if (cleaned.split(/\s+/).length > 3) return false;
+  return true;
+}
+
+export function isCorruptBinaryGarbage(text: string): boolean {
+  const sample = String(text || '').slice(0, 4000);
+  if (!sample) return false;
+  if (/^PK\x03\x04/.test(sample) || /^ID3/.test(sample) || /^\xFF\xFB|\xFF\xF3|\xFF\xF2/.test(sample)) {
+    return true;
+  }
+  const replacementCount = (sample.match(/\uFFFD/g) || []).length;
+  const controlCount = (sample.match(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g) || []).length;
+  if (replacementCount >= 12 || replacementCount / Math.max(1, sample.length) > 0.03) return true;
+  if (controlCount >= 12 || controlCount / Math.max(1, sample.length) > 0.02) return true;
+  const zipXmlHits = (
+    sample.match(/(?:\[Content_Types\]\.xml|xl\/worksheets\/|xl\/workbook\.xml|xl\/sharedStrings\.xml|_rels\/\.rels|docProps\/core\.xml|word\/document\.xml)/gi) || []
+  ).length;
+  if (zipXmlHits >= 2) return true;
+  return false;
+}
 
 const REVISION_HEADER_RE =
   /\b(?:YELLOW|BLUE|PINK|WHITE|GREEN|GOLDENROD|BUFF|SALMON|CHERRY|TAN)\s+Revision\s*[-–]?\s*[\d/-]*(?:\s+\d+\.?)?/gi;
@@ -67,6 +112,16 @@ function escapeRegExp(s: string): string {
 export function detectFileFormat(filename: string): string {
   const ext = filename.split('.').pop()?.toLowerCase() || '';
   if (ext === 'pdf') return 'PDF';
+  if (ext === 'xlsx') return 'XLSX';
+  if (ext === 'xls') return 'XLS';
+  if (ext === 'docx') return 'DOCX';
+  if (ext === 'pptx') return 'PPTX';
+  if (ext === 'mp3') return 'MP3';
+  if (ext === 'wav') return 'WAV';
+  if (ext === 'm4a') return 'M4A';
+  if (ext === 'ogg') return 'OGG';
+  if (ext === 'zip') return 'ZIP';
+  if (ext === '7z') return '7Z';
   if (ext === 'srt') return 'SRT';
   if (ext === 'vtt') return 'VTT';
   if (ext === 'fountain') return 'FOUNTAIN';
@@ -76,6 +131,124 @@ export function detectFileFormat(filename: string): string {
   if (ext === 'json') return 'JSON';
   if (ext === 'html' || ext === 'htm') return 'HTML';
   return 'TXT';
+}
+
+function decodeXmlEntities(xml: string): string {
+  return xml
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'");
+}
+
+async function extractOfficeDocumentText(file: File, format: 'XLSX' | 'DOCX' | 'PPTX'): Promise<{ text: string; pageCount: number }> {
+  const buffer = await file.arrayBuffer();
+  const zip = await JSZip.loadAsync(buffer);
+
+  if (format === 'DOCX') {
+    const entry = zip.file('word/document.xml');
+    if (!entry) throw new Error('Could not find document text inside this .docx file.');
+    const xml = await entry.async('string');
+    const text = decodeXmlEntities(
+      xml
+        .replace(/<\/w:p>/g, '\n')
+        .replace(/<\/w:tr>/g, '\n')
+        .replace(/<w:tab\/>/g, ' ')
+        .replace(/<[^>]+>/g, '')
+    )
+      .replace(/[ \t]+/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    return { text, pageCount: Math.max(1, Math.ceil(text.length / 3000)) };
+  }
+
+  if (format === 'PPTX') {
+    const slideNames = Object.keys(zip.files)
+      .filter((k) => /^ppt\/slides\/slide\d+\.xml$/i.test(k))
+      .sort((a, b) => {
+        const na = parseInt(a.match(/(\d+)/)?.[1] || '0', 10);
+        const nb = parseInt(b.match(/(\d+)/)?.[1] || '0', 10);
+        return na - nb;
+      });
+    if (slideNames.length === 0) throw new Error('Could not find slide text inside this .pptx file.');
+    const slides: string[] = [];
+    for (let i = 0; i < slideNames.length; i++) {
+      const xml = await zip.files[slideNames[i]].async('string');
+      const plain = decodeXmlEntities(
+        xml.replace(/<\/a:p>/g, '\n').replace(/<[^>]+>/g, ' ')
+      )
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (plain) slides.push(`--- Slide ${i + 1} ---\n${plain}`);
+    }
+    return { text: slides.join('\n\n'), pageCount: Math.max(1, slides.length) };
+  }
+
+  // XLSX: read sharedStrings.xml first, then map sheet cells into readable rows
+  const sharedStrings: string[] = [];
+  const ssFile = zip.file('xl/sharedStrings.xml');
+  if (ssFile) {
+    const ssXml = await ssFile.async('string');
+    const siMatches = ssXml.match(/<si\b[\s\S]*?<\/si>/gi) || [];
+    for (const si of siMatches) {
+      const tMatches = si.match(/<t\b[^>]*>([\s\S]*?)<\/t>/gi) || [];
+      const val = tMatches
+        .map((t) => decodeXmlEntities(t.replace(/<[^>]+>/g, '')))
+        .join('')
+        .replace(/\s+/g, ' ')
+        .trim();
+      sharedStrings.push(val);
+    }
+  }
+
+  const sheetNames = Object.keys(zip.files)
+    .filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k))
+    .sort((a, b) => {
+      const na = parseInt(a.match(/(\d+)/)?.[1] || '0', 10);
+      const nb = parseInt(b.match(/(\d+)/)?.[1] || '0', 10);
+      return na - nb;
+    });
+
+  const sections: string[] = [];
+  for (let sIdx = 0; sIdx < sheetNames.length; sIdx++) {
+    const xml = await zip.files[sheetNames[sIdx]].async('string');
+    const rows = xml.match(/<row\b[\s\S]*?<\/row>/gi) || [];
+    const lines: string[] = [];
+    for (const row of rows.slice(0, 1500)) {
+      const cells = row.match(/<c\b[\s\S]*?<\/c>/gi) || [];
+      const vals: string[] = [];
+      for (const cell of cells) {
+        const typeMatch = cell.match(/\bt="([^"]+)"/i);
+        const cellType = typeMatch ? typeMatch[1] : '';
+        if (cellType === 'inlineStr') {
+          const tMatch = cell.match(/<t\b[^>]*>([\s\S]*?)<\/t>/i);
+          if (tMatch) vals.push(decodeXmlEntities(tMatch[1]).trim());
+        } else {
+          const vMatch = cell.match(/<v>([\s\S]*?)<\/v>/i);
+          if (!vMatch) continue;
+          const rawV = vMatch[1].trim();
+          if (cellType === 's') {
+            const idx = parseInt(rawV, 10);
+            if (!Number.isNaN(idx) && sharedStrings[idx]) vals.push(sharedStrings[idx]);
+          } else if (rawV) {
+            vals.push(decodeXmlEntities(rawV));
+          }
+        }
+      }
+      const line = vals.filter(Boolean).join(' | ').trim();
+      if (line) lines.push(line);
+    }
+    if (lines.length > 0) {
+      sections.push(`--- Sheet ${sIdx + 1} ---\n${lines.join('\n')}`);
+    }
+  }
+
+  const finalText = sections.length > 0 ? sections.join('\n\n') : sharedStrings.filter(Boolean).join('\n');
+  if (!finalText.trim()) {
+    throw new Error('This spreadsheet contains no readable text cells.');
+  }
+  return { text: finalText.slice(0, 180000), pageCount: Math.max(1, sheetNames.length || 1) };
 }
 
 export function cleanSubtitleTranscript(raw: string): string {
@@ -209,8 +382,42 @@ export async function extractDocumentContent(
     };
   }
 
+  if (format === 'MP3' || format === 'WAV' || format === 'M4A' || format === 'OGG') {
+    throw new Error(
+      `Audio file (.${format.toLowerCase()}) cannot be read as text here. Open Audio Intelligence to listen/transcribe audio files instead.`
+    );
+  }
+
+  if (format === 'XLS') {
+    throw new Error(
+      'Legacy binary Excel (.xls) cannot be read cleanly in the browser. Please re-save it as .xlsx or .csv and upload again.'
+    );
+  }
+
+  if (format === 'ZIP' || format === '7Z') {
+    throw new Error(
+      `Archive file (.${format.toLowerCase()}) should be imported via Sources → Folder / Archive Import, not as a single text document.`
+    );
+  }
+
+  if (format === 'XLSX' || format === 'DOCX' || format === 'PPTX') {
+    onProgress(`Unpacking ${format} document text...`);
+    const office = await extractOfficeDocumentText(file, format);
+    return {
+      format,
+      pageCount: office.pageCount,
+      extractedText: office.text,
+      ocrNeeded: false,
+    };
+  }
+
   onProgress(`Reading ${format} text...`);
   const rawText = await file.text();
+  if (isCorruptBinaryGarbage(rawText)) {
+    throw new Error(
+      `This file ("${file.name}") appears to contain binary or compressed data instead of readable text.`
+    );
+  }
   let processed = rawText;
 
   if (format === 'SRT' || format === 'VTT') {
@@ -252,23 +459,26 @@ export function buildNarrativeProfile(doc: AdreStudioDocument): AdreNarrativePro
     }
 
     // Speaker cue: either ALL CAPS short line followed by non-empty line, or "NAME: text"
-    const colonMatch = line.match(/^([A-Z][A-Z0-9 ._-]{1,28}):\s+(.+)/);
+    const colonMatch = line.match(/^([A-Z][A-Z0-9 ._-]{2,26}):\s+(.+)/);
     if (colonMatch) {
       const spk = colonMatch[1].trim();
-      speakerCounts.set(spk, (speakerCounts.get(spk) || 0) + 1);
-      dialogueTurnCount++;
+      if (isValidSpeakerCue(spk)) {
+        speakerCounts.set(spk, (speakerCounts.get(spk) || 0) + 1);
+        dialogueTurnCount++;
+      }
       continue;
     }
 
     if (
-      /^[A-Z][A-Z0-9 .'-]{1,26}(?:\s*\([^)]+\))?$/.test(line) &&
-      !/^(FADE IN|FADE OUT|CUT TO|DISSOLVE TO|THE END|CHAPTER|SECTION|PAGE)\b/.test(line) &&
+      /^[A-Z][A-Z0-9 .'-]{2,26}(?:\s*\([^)]+\))?$/.test(line) &&
       i + 1 < lines.length &&
       lines[i + 1].trim().length > 0
     ) {
       const spk = line.replace(/\s*\([^)]+\)$/, '').trim();
-      speakerCounts.set(spk, (speakerCounts.get(spk) || 0) + 1);
-      dialogueTurnCount++;
+      if (isValidSpeakerCue(spk)) {
+        speakerCounts.set(spk, (speakerCounts.get(spk) || 0) + 1);
+        dialogueTurnCount++;
+      }
     }
   }
 
@@ -306,8 +516,13 @@ export function buildNarrativeProfile(doc: AdreStudioDocument): AdreNarrativePro
     ) || []
   ).length;
 
+  const isGenuineScreenplay =
+    doc.format === 'FOUNTAIN' ||
+    doc.format === 'FDX' ||
+    (sceneHeadings.length >= 3 && speakers.length >= 2);
+
   let registerClassification: AdreNarrativeProfile['registerClassification'] = 'mixed';
-  if (sceneHeadings.length >= 2 || speakers.length >= 2) {
+  if (isGenuineScreenplay) {
     registerClassification = 'dramatic_screenplay';
   } else if (formalMarkers >= 4 && informalOrEvolvingTerms.length === 0) {
     registerClassification = 'formal';
@@ -437,20 +652,23 @@ export function buildNarrativeProfile(doc: AdreStudioDocument): AdreNarrativePro
       activeSpeaker = undefined;
       continue;
     }
-    const colon = t.match(/^([A-Z][A-Z0-9 ._-]{1,28}):\s+(.+)/);
+    const colon = t.match(/^([A-Z][A-Z0-9 ._-]{2,26}):\s+(.+)/);
     if (colon) {
       const spk = colon[1].trim();
       const body = colon[2].trim();
       totalTurnWordSum += body.split(/\s+/).length;
       turnSamplesCounted++;
       if (body.length >= 18 && body.length <= 165) {
-        dialogueCadenceSamples.push({ speaker: spk, line: body });
+        dialogueCadenceSamples.push({
+          speaker: isValidSpeakerCue(spk) ? spk : undefined,
+          line: body,
+        });
       }
       continue;
     }
     if (
-      /^[A-Z][A-Z0-9 .'-]{1,26}(?:\s*\([^)]+\))?$/.test(t) &&
-      !/^(FADE|CUT TO|DISSOLVE|THE END|CHAPTER|SECTION|PAGE|CONTINUED)\b/.test(t)
+      /^[A-Z][A-Z0-9 .'-]{2,26}(?:\s*\([^)]+\))?$/.test(t) &&
+      isValidSpeakerCue(t)
     ) {
       activeSpeaker = t.replace(/\s*\([^)]+\)$/, '').trim();
       continue;
@@ -1004,7 +1222,7 @@ function formatSingleScriptLearningBlock(
   labelPrefix: string
 ): string[] {
   const lines: string[] = [];
-  lines.push(`${labelPrefix}: "${p.sourceName}" (${p.sourceFormat}, register=${p.registerClassification})`);
+  lines.push(`${labelPrefix}: "${p.sourceName}" (${p.sourceFormat})`);
   if (p.aiDeepNotes) {
     lines.push(`  Voice & tone summary: ${p.aiDeepNotes.styleVoiceSummary}`);
     if (p.aiDeepNotes.references.length > 0) {
@@ -1110,7 +1328,7 @@ export function buildCrossReferencedChatContext(params: {
   if (readyDocs.length > 0) {
     if (selection.selectedScripts.length > 0) {
       sections.push(
-        `AUTO-SELECTED APPROPRIATE SCRIPT(S) FOR THIS TURN (picked automatically out of ${readyDocs.length} trained scripts):`
+        `MATCHED REFERENCE MATERIAL FOR THIS MESSAGE (drawn from ${readyDocs.length} uploaded documents — respond naturally in plain everyday conversation, never in screenplay format):`
       );
       for (const hit of selection.selectedScripts) {
         const prof = params.profilesByDocId[hit.docId];
@@ -1118,23 +1336,23 @@ export function buildCrossReferencedChatContext(params: {
         sections.push(
           ...formatSingleScriptLearningBlock(
             prof,
-            `- [PICKED · score ${hit.score}${hit.reasons.length ? ` · ${hit.reasons.join(', ')}` : ''}]`
+            `- [RELEVANT · score ${hit.score}${hit.reasons.length ? ` · ${hit.reasons.join(', ')}` : ''}]`
           )
         );
       }
     }
 
-    // Build a complete Trained Inventory Digest covering ALL remaining ready scripts so none are ignored
+    // Build a complete Trained Inventory Digest covering ALL remaining ready documents so none are ignored
     const pickedSet = new Set(selection.selectedDocIds);
     const otherDocs = readyDocs.filter((d) => !pickedSet.has(d.id));
 
     if (readyDocs.length >= 2) {
       sections.push(
-        `FULL TRAINED SCRIPT INVENTORY (${readyDocs.length} scripts learned for voice, idioms & references):`
+        `REFERENCE LIBRARY SUMMARY (${readyDocs.length} documents learned for vocabulary, idioms & context — speak in normal prose only):`
       );
       if (selection.crossReferences.length > 0) {
         sections.push(
-          `- Cross-script bridges: ${selection.crossReferences.join(' | ')}`
+          `- Shared connections: ${selection.crossReferences.join(' | ')}`
         );
       }
       if (params.crossSource?.combinedPhrases?.length) {
@@ -1145,14 +1363,16 @@ export function buildCrossReferencedChatContext(params: {
             .join(', ')}`
         );
       }
-      for (const d of otherDocs) {
+      for (const d of otherDocs.slice(0, 25)) {
         const prof = params.profilesByDocId[d.id];
-        sections.push(formatCompactInventoryDigest(prof));
+        if (prof && !isCorruptBinaryGarbage(d.extractedText)) {
+          sections.push(formatCompactInventoryDigest(prof));
+        }
       }
     } else if (selection.selectedScripts.length === 0) {
-      // Single ready script and general message (e.g., greeting)
+      // Single ready document and general message (e.g., greeting)
       sections.push(
-        ...formatSingleScriptLearningBlock(params.profilesByDocId[readyDocs[0].id], '- [TRAINED SCRIPT]')
+        ...formatSingleScriptLearningBlock(params.profilesByDocId[readyDocs[0].id], '- [REFERENCE DOC]')
       );
     }
   }
@@ -1302,7 +1522,7 @@ export async function runDocumentPipeline(params: {
 
   onStageUpdate({
     status: 'structuring',
-    progressLabel: 'Structuring scenes, speakers, and dialogue turns...',
+    progressLabel: 'Structuring sections, topics, and key passages...',
     safetyStatus: 'safety_ok',
     safetyReason: safety.reason,
   });

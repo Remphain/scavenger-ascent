@@ -122,8 +122,35 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
   const [runningPackId, setRunningPackId] = useState<string | null>(null);
   const [nlpScanOutput, setNlpScanOutput] = useState<{
     packName: string;
-    matches: Array<{ docTitle: string; loadedHits: string[]; omissionHits: string[] }>;
+    faculty?: string;
+    departments?: string[];
+    matches: Array<{
+      docTitle: string;
+      loadedHits: string[];
+      omissionHits: string[];
+      faculty?: string;
+      deptHits?: string[];
+    }>;
   } | null>(null);
+  const [scanHistory, setScanHistory] = useState<
+    Record<
+      string,
+      {
+        name: string;
+        faculty: string | null;
+        departments: string[];
+        matches: Array<{
+          docTitle: string;
+          loadedHits: string[];
+          omissionHits: string[];
+          deptHits: string[];
+        }>;
+        at: number;
+      }
+    >
+  >({});
+  const [isScanningAll, setIsScanningAll] = useState(false);
+  const [scanAllResultsOpen, setScanAllResultsOpen] = useState(false);
   const [activeChecklistId, setActiveChecklistId] = useState<string | null>(null);
   const [checkedStages, setCheckedStages] = useState<Record<string, boolean>>({});
 
@@ -482,15 +509,40 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
       const rules = pack.data as NlpRulesetData;
       const loaded = (rules.loadedTerms || []).map((t) => t.toLowerCase());
       const omissions = (rules.omissionKeywords || []).map((t) => t.toLowerCase());
+      const depts = Array.isArray(rules.departments) ? rules.departments : [];
       const matches = activeCase.docs.map((doc) => {
         const lower = `${doc.title} ${doc.text}`.toLowerCase();
         return {
           docTitle: doc.title,
           loadedHits: loaded.filter((t) => t && lower.includes(t)),
           omissionHits: omissions.filter((t) => t && lower.includes(t)),
+          faculty: rules.faculty,
+          deptHits: depts.filter((d) => d && lower.includes(String(d).toLowerCase())),
         };
       });
-      setNlpScanOutput({ packName: pack.name, matches });
+      const entry = {
+        name: pack.name,
+        faculty: rules.faculty || null,
+        departments: depts,
+        matches,
+        at: Date.now(),
+      };
+      setScanHistory((prev) => ({ ...prev, [pack.name]: entry }));
+      try {
+        const win = window as any;
+        if (typeof win.__scavScan === 'function') {
+          win.__scavScan(pack.name, rules.faculty, depts, matches);
+        }
+        window.dispatchEvent(new CustomEvent('scav-scan-completed', { detail: entry }));
+      } catch {
+        // ignore hook failures
+      }
+      setNlpScanOutput({
+        packName: pack.name,
+        faculty: rules.faculty,
+        departments: depts,
+        matches,
+      });
       onRecordAuditNote(`Ran custom NLP ruleset "${pack.name}" across ${activeCase.docs.length} source(s)`);
       return;
     }
@@ -1038,7 +1090,7 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
             </form>
           </div>
 
-          {/* GLOBAL FACULTY DIRECTORY & CREATOR (courses, tests, exams & profession requirements live inline inside each department) */}
+          {/* GLOBAL FACULTY DIRECTORY & CREATOR (courses, tests, exams & progression requirements live inline inside each department) */}
           <ActiveCurriculumEngineBar
             preferredScope="faculty"
             onRecordAuditNote={onRecordAuditNote}
@@ -1611,6 +1663,38 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
               <CheckCircle2 className="w-3 h-3" />
               Install ASCENT Ecosystem Pack
             </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const res = await fetch('/packs/scav-designation-scanners-bundle.json');
+                  if (!res.ok) throw new Error('Could not load scanners bundle');
+                  installFromText(await res.text());
+                } catch (e: any) {
+                  setPackErr(e?.message || 'Failed to install designation scanners bundle.');
+                }
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 border border-teal-600 bg-teal-700 text-white rounded hover:bg-teal-800 font-semibold whitespace-nowrap"
+            >
+              <CheckCircle2 className="w-3 h-3" />
+              Install Scanners Bundle (11)
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const res = await fetch('/packs/scav-content-sources-bundle.json');
+                  if (!res.ok) throw new Error('Could not load content sources bundle');
+                  installFromText(await res.text());
+                } catch (e: any) {
+                  setPackErr(e?.message || 'Failed to install content sources bundle.');
+                }
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 border border-indigo-600 bg-indigo-700 text-white rounded hover:bg-indigo-800 font-semibold whitespace-nowrap"
+            >
+              <CheckCircle2 className="w-3 h-3" />
+              Install Content Sources (16)
+            </button>
             <a
               href="/ascent-ecosystem-upgrade-pack.json"
               download="ascent-ecosystem-upgrade-pack.json"
@@ -1831,6 +1915,7 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
                     <div className="flex flex-wrap items-center gap-2">
                       <button
                         disabled={!pack.enabled || runningPackId === pack.id}
+                        data-andre-scanned={pack.type === 'nlp-ruleset' && scanHistory[pack.name] ? '1' : undefined}
                         onClick={() => handleExecutePack(pack)}
                         className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-700 text-white rounded hover:bg-blue-800 disabled:opacity-45 font-medium"
                       >
@@ -1840,7 +1925,9 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
                           : pack.type === 'research-connector'
                           ? 'Search & Ingest'
                           : pack.type === 'nlp-ruleset'
-                          ? 'Scan Case Docs'
+                          ? scanHistory[pack.name]
+                            ? 'Scan Case Docs ✓ Scanned'
+                            : 'Scan Case Docs'
                           : pack.type === 'framework'
                           ? 'Open Checklist'
                           : pack.type === 'teaching-module'
@@ -1920,6 +2007,11 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
             <div className="p-4 bg-stone-50 dark:bg-zinc-950 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-2 text-xs">
               <div className="font-semibold text-stone-900 dark:text-zinc-100">
                 NLP Ruleset Scan Results — {nlpScanOutput.packName}
+                {nlpScanOutput.faculty ? ` · FACULTY: ${nlpScanOutput.faculty}` : ''}
+                {nlpScanOutput.departments?.length
+                  ? ` · DEPARTMENTS: ${nlpScanOutput.departments.join(', ')}`
+                  : ''}
+                {nlpScanOutput.matches.length === 0 ? ' · No ingested documents to scan yet' : ''}
               </div>
               {nlpScanOutput.matches.map((m, idx) => (
                 <div key={idx} className="py-1.5 border-t border-stone-200 dark:border-zinc-800">
@@ -1927,11 +2019,150 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
                   <div className="text-stone-600 dark:text-zinc-400">
                     Loaded terms: {m.loadedHits.join(', ') || 'None'} · Baseline/omission terms:{' '}
                     {m.omissionHits.join(', ') || 'None'}
+                    {m.faculty ? ` · FACULTY: ${m.faculty}` : ''}
+                    {m.deptHits
+                      ? ` · DEPARTMENTS FOUND: ${m.deptHits.length ? m.deptHits.join(', ') : 'none matched'}`
+                      : ''}
                   </div>
                 </div>
               ))}
             </div>
           )}
+
+          {/* Floating green Scan All pill when NLP scanner packs exist */}
+          {packs.some((p) => p.type === 'nlp-ruleset' && p.enabled) && (
+            <button
+              id="andre-scanall"
+              type="button"
+              disabled={isScanningAll}
+              onClick={async () => {
+                setIsScanningAll(true);
+                const scanners = packs.filter((p) => p.type === 'nlp-ruleset' && p.enabled);
+                for (const sc of scanners) {
+                  await handleExecutePack(sc);
+                  await new Promise((r) => setTimeout(r, 120));
+                }
+                setIsScanningAll(false);
+                setScanAllResultsOpen(true);
+              }}
+              className="fixed right-3 bottom-36 z-40 px-5 py-3 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-xl transition-transform active:scale-95 disabled:opacity-60"
+            >
+              {isScanningAll ? 'Scanning…' : 'Scan All'}
+            </button>
+          )}
+
+          {/* Full-screen Scan All results sheet */}
+          {scanAllResultsOpen && (() => {
+            const scoreMatch = (m: { loadedHits: string[]; omissionHits: string[]; deptHits: string[] }) =>
+              (m.loadedHits?.length || 0) + (m.omissionHits?.length || 0) + 3 * (m.deptHits?.length || 0);
+            const names = Object.keys(scanHistory);
+            const totalScanners = packs.filter((p) => p.type === 'nlp-ruleset' && p.enabled).length || names.length;
+            const facNames = names.filter((n) => Boolean(scanHistory[n]?.faculty));
+            const docsMap: Record<string, Array<{ f: string; s: number; d: string[] }>> = {};
+            facNames.forEach((n) => {
+              const sc = scanHistory[n];
+              sc.matches.forEach((m) => {
+                if (!docsMap[m.docTitle]) docsMap[m.docTitle] = [];
+                docsMap[m.docTitle].push({
+                  f: sc.faculty || n,
+                  s: scoreMatch(m),
+                  d: m.deptHits || [],
+                });
+              });
+            });
+            const docTitles = Object.keys(docsMap);
+            return (
+              <div
+                id="andre-res"
+                className="fixed inset-0 z-50 bg-white dark:bg-[#1E222D] text-slate-900 dark:text-slate-100 overflow-y-auto p-5 pb-24 space-y-4"
+              >
+                <div>
+                  <h2 className="text-lg font-bold">Scan All results</h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {names.length} of {totalScanners} scanners ✓ scanned
+                  </p>
+                </div>
+
+                <div className="space-y-2">
+                  <h3 className="text-sm font-bold">Best faculty for each document</h3>
+                  {!facNames.length ? (
+                    <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-500">
+                      No faculty scanners installed. Click &ldquo;Install Scanners Bundle (11)&rdquo; or import scav-designation-scanners-bundle first.
+                    </div>
+                  ) : !docTitles.length ? (
+                    <div className="p-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs text-slate-500">
+                      No documents to scan yet. Open Sources (FORAGER), add documents or select a folder, then press Scan All again.
+                    </div>
+                  ) : (
+                    docTitles.map((dk) => {
+                      const sorted = [...docsMap[dk]].sort((a, b) => b.s - a.s);
+                      const top = sorted[0];
+                      const next = sorted[1];
+                      return (
+                        <div key={dk} className="p-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs space-y-1">
+                          <div className="font-bold">{dk}</div>
+                          {top && top.s > 0 ? (
+                            <>
+                              <div>
+                                → <strong>{top.f}</strong> (score {top.s})
+                              </div>
+                              {top.d.length > 0 && (
+                                <div className="text-slate-600 dark:text-slate-300">
+                                  Departments found: {top.d.join(', ')}
+                                </div>
+                              )}
+                            </>
+                          ) : (
+                            <div className="text-slate-500">No faculty matched</div>
+                          )}
+                          {next && next.s > 0 && (
+                            <div className="text-slate-500">
+                              Next best: {next.f} ({next.s})
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <h3 className="text-sm font-bold">Scanners</h3>
+                  {names.map((n) => {
+                    const sc = scanHistory[n];
+                    const tot = sc.matches.reduce((acc, m) => acc + scoreMatch(m), 0);
+                    return (
+                      <div key={n} className="p-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs space-y-0.5">
+                        <div>
+                          <span className="text-emerald-600 dark:text-emerald-400 font-bold">✓ Scanned</span>{' '}
+                          <strong>{n}</strong>
+                        </div>
+                        {sc.faculty && <div className="text-slate-500">Faculty: {sc.faculty}</div>}
+                        <div className="text-slate-500">
+                          {sc.matches.length} document(s) · total hits {tot}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setScanAllResultsOpen(false);
+                    try {
+                      window.dispatchEvent(new CustomEvent('scav-andre-results-closed'));
+                    } catch {
+                      // ignore
+                    }
+                  }}
+                  className="fixed left-4 right-4 bottom-4 py-3 rounded-xl bg-[#2962FF] hover:bg-blue-700 text-white font-bold text-sm shadow-lg"
+                >
+                  Got it
+                </button>
+              </div>
+            );
+          })()}
         </div>
       </section>
       )}

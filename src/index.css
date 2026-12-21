@@ -53,3 +53,30 @@
 #lightbox .lb-count {  position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);  color: #fff; font: 14px/1 system-ui, sans-serif; opacity: .8;}
 img.zoomable { cursor: zoom-in; }
 
+/* Andre interactive guide styles (honoring theme pack CSS variables) */
+@keyframes andrePop {
+  0% { transform: scale(0.6) translateY(24px); opacity: 0; }
+  100% { transform: none; opacity: 1; }
+}
+@keyframes andreDraw {
+  to { stroke-dashoffset: 0; }
+}
+@keyframes andrePulse {
+  50% { outline-color: transparent; }
+}
+.andre-pop {
+  animation: andrePop 0.45s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+.andre-crack path {
+  fill: none;
+  stroke: var(--bad, #F23645);
+  stroke-width: 2.5;
+  stroke-dasharray: 400;
+  stroke-dashoffset: 400;
+  animation: andreDraw 0.3s forwards;
+}
+.andre-pulse {
+  outline: 3px solid #F59E0B !important;
+  outline-offset: 2px;
+  animation: andrePulse 1s infinite;
+}

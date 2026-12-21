@@ -48,6 +48,8 @@ export interface NlpRulesetData {
   loadedTerms: string[];
   omissionKeywords?: string[];
   factualHints?: Array<{ label: string; hint: string }>;
+  faculty?: string;
+  departments?: string[];
 }
 
 export interface TeachingLessonSpec {

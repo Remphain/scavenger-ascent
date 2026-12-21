@@ -21,6 +21,7 @@ import {
   type ProxyAdapterId,
   type ProxyAdapterResultItem,
 } from '../lib/api.ts';
+import { FolderImportPanel } from './FolderImportPanel.tsx';
 
 interface SourcesTabProps {
   activeCase: InvestigationCase;
@@ -41,6 +42,7 @@ interface SourcesTabProps {
   onExtractAllPending: () => Promise<void>;
   onDeleteDoc: (docId: string) => void;
   onToggleSchedule: (enabled: boolean, intervalMinutes: number) => void;
+  onImportFolderDocs?: (docs: SourceDoc[], summaryNote: string) => void;
 }
 
 const CATEGORY_LABELS: Record<SourceCategory | 'all', string> = {
@@ -66,6 +68,7 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
   onExtractAllPending,
   onDeleteDoc,
   onToggleSchedule,
+  onImportFolderDocs,
 }) => {
   const [searchQuery, setSearchQuery] = useState(activeCase.question);
   const [urlInput, setUrlInput] = useState('');
@@ -197,6 +200,14 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
 
   return (
     <div className="space-y-6">
+      {/* Whole-Folder & Archive Auto-Importer */}
+      {onImportFolderDocs && (
+        <FolderImportPanel
+          existingDocs={activeCase.docs}
+          onImportDocs={onImportFolderDocs}
+        />
+      )}
+
       {/* Ingestion Controls */}
       <section className="p-6 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-5">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-stone-200 dark:border-zinc-800 pb-4">

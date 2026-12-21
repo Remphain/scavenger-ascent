@@ -71,6 +71,8 @@ import {
   buildCrossReferencedChatContext,
   buildCrossSourceProfile,
   buildNarrativeProfile,
+  detectFileFormat,
+  isCorruptBinaryGarbage,
   runDocumentPipeline,
 } from '../lib/adreStudioEngine.ts';
 import { computePubKey, uid } from '../lib/scav.ts';
@@ -138,7 +140,7 @@ const STUDIO_MODES: Array<{ value: AdreStudioMode; label: string }> = [
   { value: 'curious', label: 'Curious & Socratic' },
   { value: 'reflective', label: 'Reflective' },
   { value: 'witty', label: 'Light & Witty' },
-  { value: 'screenplay-aware', label: 'Screenplay-Aware' },
+  { value: 'screenplay-aware', label: 'Script & Dialogue Analysis (natural prose replies)' },
 ];
 
 const REGISTER_TAGS = [
@@ -155,8 +157,8 @@ const CAPABILITY_MATRIX: Array<[string, string]> = [
     'Operational (pattern-v1) — blocks weapon, bomb, poison, malware & self-harm how-to; allows history, victims, laws & defense. Semantic AI screening requires a connected AI provider.',
   ],
   [
-    'Layer 2b: Narrative Learning Studio & PDF Extractor',
-    'Operational offline & online — real page-by-page PDF.js extraction with bundled worker, IndexedDB persistence, screenplay cues, and cross-source profiles.',
+    'Layer 2b: Narrative Learning Studio & Document Extractor',
+    'Operational offline & online — real page-by-page PDF.js extraction plus .xlsx, .docx & .pptx text extraction, IndexedDB persistence, duplicate protection, and cross-source profiles.',
   ],
   [
     'Scanned Image PDFs (OCR)',
@@ -456,9 +458,32 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
     [studio.documents, studio.profilesByDocId]
   );
 
+  const libraryHealth = useMemo(() => {
+    const seen = new Set<string>();
+    const dupIds: string[] = [];
+    const corruptIds: string[] = [];
+    for (const d of studio.documents) {
+      const key = `${d.name.trim().toLowerCase()}|${d.sizeBytes || 0}`;
+      if (seen.has(key)) dupIds.push(d.id);
+      else seen.add(key);
+
+      const ext = (d.name.split('.').pop() || '').toLowerCase();
+      if (
+        ['mp3', 'wav', 'm4a', 'ogg', 'xls', 'zip', '7z'].includes(ext) ||
+        isCorruptBinaryGarbage(d.extractedText)
+      ) {
+        corruptIds.push(d.id);
+      }
+    }
+    return { dupIds, corruptIds };
+  }, [studio.documents]);
+
   const crossSourceProfile = useMemo(
-    () => buildCrossSourceProfile(studio.documents, studio.profilesByDocId),
-    [studio.documents, studio.profilesByDocId]
+    () => buildCrossSourceProfile(
+      studio.documents.filter((d) => !libraryHealth.corruptIds.includes(d.id)),
+      studio.profilesByDocId
+    ),
+    [studio.documents, studio.profilesByDocId, libraryHealth.corruptIds]
   );
 
   const activeSingleProfile: AdreNarrativeProfile | null = useMemo(() => {
@@ -582,14 +607,26 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
     setErrorMsg(null);
     setInfoBanner(null);
 
+    const seenUploadKeys = new Set(
+      studio.documents.map((d) => `${d.name.trim().toLowerCase()}|${d.sizeBytes || 0}`)
+    );
+    let skippedDupes = 0;
+
     for (const file of files) {
+      const dedupeKey = `${file.name.trim().toLowerCase()}|${file.size || 0}`;
+      if (seenUploadKeys.has(dedupeKey)) {
+        skippedDupes++;
+        continue;
+      }
+      seenUploadKeys.add(dedupeKey);
+
       const docId = `studydoc_${uid()}`;
       fileMapRef.current.set(docId, file);
 
       const placeholder: AdreStudioDocument = {
         id: docId,
         name: file.name,
-        format: file.name.split('.').pop()?.toUpperCase() || 'TXT',
+        format: detectFileFormat(file.name),
         sizeBytes: file.size,
         ingestedAt: new Date().toISOString(),
         status: 'queued',
@@ -687,6 +724,9 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
       }
     }
 
+    if (skippedDupes > 0) {
+      setInfoBanner(`Skipped ${skippedDupes} duplicate file(s) already in your Document Library.`);
+    }
     setIsProcessingUpload(false);
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
@@ -839,6 +879,60 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
     });
     setConfirmClearAll(false);
     setViewTextDocId(null);
+  };
+
+  const handleRemoveDuplicates = () => {
+    const dupSet = new Set(libraryHealth.dupIds);
+    if (dupSet.size === 0) return;
+    for (const id of dupSet) fileMapRef.current.delete(id);
+    commitStudio((prev) => {
+      const docs = prev.documents.filter((d) => !dupSet.has(d.id));
+      const profilesByDocId = { ...prev.profilesByDocId };
+      for (const id of dupSet) delete profilesByDocId[id];
+      const nextActive =
+        prev.activeDocId && dupSet.has(prev.activeDocId)
+          ? docs.find((d) => d.status === 'ready')?.id || null
+          : prev.activeDocId;
+      return {
+        ...prev,
+        documents: docs,
+        profilesByDocId,
+        activeDocId: nextActive,
+        history: pushHistory(prev, {
+          level: 'info',
+          action: 'remove',
+          detail: `Removed ${dupSet.size} duplicate document(s) from library.`,
+        }),
+      };
+    });
+    setInfoBanner(`Removed ${dupSet.size} duplicate document(s).`);
+  };
+
+  const handleCleanCorrupted = () => {
+    const badSet = new Set(libraryHealth.corruptIds);
+    if (badSet.size === 0) return;
+    for (const id of badSet) fileMapRef.current.delete(id);
+    commitStudio((prev) => {
+      const docs = prev.documents.filter((d) => !badSet.has(d.id));
+      const profilesByDocId = { ...prev.profilesByDocId };
+      for (const id of badSet) delete profilesByDocId[id];
+      const nextActive =
+        prev.activeDocId && badSet.has(prev.activeDocId)
+          ? docs.find((d) => d.status === 'ready')?.id || null
+          : prev.activeDocId;
+      return {
+        ...prev,
+        documents: docs,
+        profilesByDocId,
+        activeDocId: nextActive,
+        history: pushHistory(prev, {
+          level: 'warning',
+          action: 'remove',
+          detail: `Removed ${badSet.size} unreadable binary/audio file(s) (.mp3/.xls/corrupt .xlsx). Re-upload .xlsx files to extract cleanly.`,
+        }),
+      };
+    });
+    setInfoBanner(`Removed ${badSet.size} unreadable file(s). Re-upload your .xlsx catalogues to extract them cleanly.`);
   };
 
   const handleReadAloud = (msgId: string, text: string) => {
@@ -1293,11 +1387,11 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
               <div>
                 <h3 className="text-sm font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-2">
                   <Upload className="w-4 h-4 text-blue-600" />
-                  Upload Books, PDFs, Scripts &amp; Transcripts (Multi-File Language Training)
+                  Upload Books, PDFs, Spreadsheets &amp; Documents
                 </h3>
                 <p className="text-xs text-stone-500 dark:text-zinc-400 mt-1">
-                  Supported: <code>.pdf</code> (local bundled PDF.js worker), <code>.txt</code>, <code>.md</code>, <code>.srt</code>, <code>.vtt</code>, <code>.fountain</code>, <code>.fdx</code>, <code>.json</code>, <code>.html</code>, <code>.csv</code>. Stored locally in{' '}
-                  <strong>{storageBackend === 'indexeddb' ? 'IndexedDB' : 'localStorage fallback'}</strong> — ADRE learns references, idioms, and style without treating scripts as SCAV evidence.
+                  Supported: <code>.pdf</code>, <code>.xlsx</code>, <code>.docx</code>, <code>.pptx</code>, <code>.txt</code>, <code>.md</code>, <code>.srt</code>, <code>.vtt</code>, <code>.fountain</code>, <code>.fdx</code>, <code>.json</code>, <code>.html</code>, <code>.csv</code>. Audio (<code>.mp3</code>) belongs in <strong>Audio Intelligence</strong>; re-save old <code>.xls</code> files as <code>.xlsx</code> or <code>.csv</code>. Stored locally in{' '}
+                  <strong>{storageBackend === 'indexeddb' ? 'IndexedDB' : 'localStorage fallback'}</strong>.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1305,7 +1399,7 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
                   ref={fileInputRef}
                   type="file"
                   multiple
-                  accept=".pdf,.txt,.md,.markdown,.srt,.vtt,.csv,.json,.html,.htm,.fountain,.fdx"
+                  accept=".pdf,.xlsx,.docx,.pptx,.txt,.md,.markdown,.srt,.vtt,.csv,.json,.html,.htm,.fountain,.fdx"
                   className="hidden"
                   onChange={(e) => {
                     if (e.target.files?.length) void processFiles(e.target.files);
@@ -1338,14 +1432,14 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
           {readyDocs.length > 0 && (
             <div className="p-3.5 bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-900/60 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
               <div className="text-emerald-900 dark:text-emerald-200">
-                <strong>All {readyDocs.length} Script(s) Active Together:</strong> ADRE automatically cross-references every uploaded script, finds connections across them, and picks the right script context for each message on its own.
+                <strong>All {readyDocs.length} Document(s) Active Together:</strong> ADRE cross-references your library automatically and replies in plain, natural conversation (no screenplay format unless you ask).
               </div>
               <button
                 type="button"
                 onClick={() => changeSubTab('chat')}
                 className="px-3 py-1.5 bg-emerald-700 text-white rounded font-semibold hover:bg-emerald-800 shrink-0 min-h-[40px]"
               >
-                Open ADRE Chat (Respond In Kind) →
+                Open ADRE Chat →
               </button>
             </div>
           )}
@@ -1354,13 +1448,31 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Document Library (Left 5 cols) */}
             <section className="lg:col-span-5 p-5 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-4">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="text-sm font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-1.5">
                   <FileText className="w-4 h-4 text-blue-600" />
                   Document Library ({studio.documents.length})
                 </h3>
                 {studio.documents.length > 0 && (
-                  <div className="flex items-center gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {libraryHealth.dupIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveDuplicates}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] border border-amber-300 dark:border-amber-800 text-amber-800 dark:text-amber-300 rounded hover:bg-amber-50 dark:hover:bg-amber-950/30"
+                      >
+                        Remove Duplicates ({libraryHealth.dupIds.length})
+                      </button>
+                    )}
+                    {libraryHealth.corruptIds.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleCleanCorrupted}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] border border-orange-300 dark:border-orange-800 text-orange-800 dark:text-orange-300 rounded hover:bg-orange-50 dark:hover:bg-orange-950/30"
+                      >
+                        Clean Unreadable ({libraryHealth.corruptIds.length})
+                      </button>
+                    )}
                     {!confirmClearAll ? (
                       <button
                         type="button"
@@ -1391,9 +1503,22 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
                 )}
               </div>
 
+              {(libraryHealth.dupIds.length > 0 || libraryHealth.corruptIds.length > 0) && (
+                <div className="p-2.5 rounded border border-amber-300 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/25 text-[11px] text-amber-900 dark:text-amber-200">
+                  {libraryHealth.dupIds.length > 0 && (
+                    <div>Found {libraryHealth.dupIds.length} duplicate entry/entries in your library.</div>
+                  )}
+                  {libraryHealth.corruptIds.length > 0 && (
+                    <div>
+                      Found {libraryHealth.corruptIds.length} unreadable file(s) from an older import (.mp3, legacy .xls, or binary .xlsx). Tap <strong>Clean Unreadable</strong>, then re-upload <code>.xlsx</code> files to extract clean text.
+                    </div>
+                  )}
+                </div>
+              )}
+
               {studio.documents.length > 0 && (
                 <p className="text-[11px] text-stone-500 dark:text-zinc-400">
-                  Every ready script below is active automatically in Chat &amp; Tutor. Click <strong>Inspect</strong> only to view a script&rsquo;s learned notes on the right.
+                  Every ready document below is active automatically in Chat &amp; Tutor. Click <strong>Inspect Notes</strong> to view its notes on the right.
                 </p>
               )}
 
@@ -1585,35 +1710,37 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
                 <div className="space-y-4 text-xs">
                   <div className="p-3 bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900 rounded-md">
                     <div className="font-semibold text-blue-900 dark:text-blue-200">
-                      Cross-Referenced Across All {crossSourceProfile.sourceCount} Scripts (All Active Automatically)
+                      Cross-Referenced Across {crossSourceProfile.sourceCount} Clean Document(s)
                     </div>
                     <div className="text-blue-800 dark:text-blue-300 mt-1">
                       Sources: {crossSourceProfile.sourceNames.join(', ')}
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                    <div className="p-2.5 border border-stone-200 dark:border-zinc-800 rounded">
-                      <div className="text-[11px] text-stone-500">Total Scene Headings</div>
-                      <div className="text-base font-bold font-mono-tabular">
-                        {crossSourceProfile.totalScenesAcrossSources}
+                  {crossSourceProfile.totalScenesAcrossSources >= 3 && (
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      <div className="p-2.5 border border-stone-200 dark:border-zinc-800 rounded">
+                        <div className="text-[11px] text-stone-500">Total Scene Headings</div>
+                        <div className="text-base font-bold font-mono-tabular">
+                          {crossSourceProfile.totalScenesAcrossSources}
+                        </div>
+                      </div>
+                      <div className="p-2.5 border border-stone-200 dark:border-zinc-800 rounded">
+                        <div className="text-[11px] text-stone-500">Dialogue Turns</div>
+                        <div className="text-base font-bold font-mono-tabular">
+                          {crossSourceProfile.totalDialogueTurnsAcrossSources}
+                        </div>
+                      </div>
+                      <div className="p-2.5 border border-stone-200 dark:border-zinc-800 rounded">
+                        <div className="text-[11px] text-stone-500">Registers</div>
+                        <div className="text-[11px] font-medium mt-0.5">
+                          {Object.entries(crossSourceProfile.registerBreakdown)
+                            .map(([k, v]) => `${k.replace('_', ' ')} (${v})`)
+                            .join(', ')}
+                        </div>
                       </div>
                     </div>
-                    <div className="p-2.5 border border-stone-200 dark:border-zinc-800 rounded">
-                      <div className="text-[11px] text-stone-500">Dialogue Turns</div>
-                      <div className="text-base font-bold font-mono-tabular">
-                        {crossSourceProfile.totalDialogueTurnsAcrossSources}
-                      </div>
-                    </div>
-                    <div className="p-2.5 border border-stone-200 dark:border-zinc-800 rounded">
-                      <div className="text-[11px] text-stone-500">Registers</div>
-                      <div className="text-[11px] font-medium mt-0.5">
-                        {Object.entries(crossSourceProfile.registerBreakdown)
-                          .map(([k, v]) => `${k.replace('_', ' ')} (${v})`)
-                          .join(', ')}
-                      </div>
-                    </div>
-                  </div>
+                  )}
 
                   <div className="space-y-2">
                     <div className="font-semibold text-stone-800 dark:text-zinc-200">
@@ -1670,10 +1797,10 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
                     </div>
                   )}
 
-                  {crossSourceProfile.sharedSpeakers.length > 0 && (
+                  {crossSourceProfile.totalScenesAcrossSources >= 3 && crossSourceProfile.sharedSpeakers.length > 0 && (
                     <div className="space-y-2">
                       <div className="font-semibold text-stone-800 dark:text-zinc-200">
-                        Speakers Across Sources
+                        Speakers Across Script Sources
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                         {crossSourceProfile.sharedSpeakers.slice(0, 10).map((sp) => (
@@ -1796,15 +1923,15 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
                       </div>
                     </div>
                     <div className="p-2.5 border border-stone-200 dark:border-zinc-800 rounded">
-                      <div className="text-[11px] text-stone-500">Dialogue Turns</div>
+                      <div className="text-[11px] text-stone-500">Sentences</div>
                       <div className="text-base font-bold font-mono-tabular">
-                        {activeSingleProfile.dialogueTurnCount}
+                        {activeSingleProfile.sentenceCount}
                       </div>
                     </div>
                     <div className="p-2.5 border border-stone-200 dark:border-zinc-800 rounded">
-                      <div className="text-[11px] text-stone-500">Scene Headings</div>
+                      <div className="text-[11px] text-stone-500">Pages / Sections</div>
                       <div className="text-base font-bold font-mono-tabular">
-                        {activeSingleProfile.sceneHeadings.length}
+                        {activeSingleProfile.pageCount}
                       </div>
                     </div>
                     <div className="p-2.5 border border-stone-200 dark:border-zinc-800 rounded">
@@ -1899,7 +2026,7 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
                     </div>
                   )}
 
-                  {activeSingleProfile.speakers.length > 0 && (
+                  {activeSingleProfile.registerClassification === 'dramatic_screenplay' && activeSingleProfile.speakers.length > 0 && (
                     <div className="space-y-1.5">
                       <div className="font-semibold">Detected Speakers ({activeSingleProfile.speakers.length})</div>
                       <div className="flex flex-wrap gap-1.5">
@@ -1915,7 +2042,7 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
                     </div>
                   )}
 
-                  {activeSingleProfile.sceneHeadings.length > 0 && (
+                  {activeSingleProfile.registerClassification === 'dramatic_screenplay' && activeSingleProfile.sceneHeadings.length > 0 && (
                     <div className="space-y-1.5">
                       <div className="font-semibold">Scene Headings Preview</div>
                       <div className="max-h-28 overflow-y-auto p-2 bg-stone-50 dark:bg-zinc-950 rounded border border-stone-200 dark:border-zinc-800 font-mono text-[11px] space-y-0.5">

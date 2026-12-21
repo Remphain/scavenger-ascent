@@ -118,6 +118,7 @@ import { UpgradeDiagnosticsTab } from './components/UpgradeDiagnosticsTab.tsx';
 import { QrDistributionTab } from './components/QrDistributionTab.tsx';
 import { ShareModal } from './components/ShareModal.tsx';
 import { UserProfileModal } from './components/UserProfileModal.tsx';
+import { AndreGuide } from './components/AndreGuide.tsx';
 import { loadUserProfile } from './lib/userProfile.ts';
 import { AscentEcosystemHub } from './components/AscentEcosystemHub.tsx';
 import { AscentMeshPortalTab } from './components/AscentMeshPortalTab.tsx';
@@ -2403,6 +2404,14 @@ export default function App() {
                       },
                     }))
                   }
+                  onImportFolderDocs={(docs, summaryNote) =>
+                    updateActiveCase((c) =>
+                      appendAudit(
+                        { ...c, docs: [...docs, ...c.docs] },
+                        summaryNote
+                      )
+                    )
+                  }
                 />
               </div>
             )}
@@ -2893,6 +2902,11 @@ export default function App() {
         open={profileModalOpen}
         onClose={() => setProfileModalOpen(false)}
         onResetToCleanSlate={handleRequestClearActive}
+      />
+      <AndreGuide
+        onOpenProfile={() => setProfileModalOpen(true)}
+        onNavigateToPacks={() => handleNavigate('upgrades', { upgradeSubTab: 'packs' })}
+        onNavigateToSources={() => handleNavigate('sources')}
       />
       <InteractiveGuideWidget
         open={guideOpen}

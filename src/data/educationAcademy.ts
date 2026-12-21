@@ -2082,7 +2082,7 @@ export function buildCloneTrackForDepartment(
       facultyName: dept.facultyName,
       badge: dept.badge || `${meta.shortLabel} Clone Track`,
       programTitle: levelDegreeTitle(level, dept.name),
-      subtitle: `${meta.label} · ${meta.creditEquivalent} · 4 modules, 3 tests, timed exam & profession requirements.`,
+      subtitle: `${meta.label} · ${meta.creditEquivalent} · 4 modules, 3 tests, timed exam & progression requirements.`,
       cloneNotice: PRACTICE_CLONE_DISCLAIMER,
       totalCredits,
       totalStudyHours,

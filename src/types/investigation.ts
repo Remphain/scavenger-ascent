@@ -918,8 +918,13 @@ export type TabKey =
   | 'business_retail'
   | 'tea_room';
 
+export type UserGender = 'male' | 'female' | 'other' | 'prefer_not_to_say';
+export type UserHeritage = 'xhosa' | 'coloured' | 'white' | 'zulu' | 'sotho' | 'other' | 'prefer_not_to_say';
+
 export interface UserProfile {
   preferredName: string;
+  gender?: UserGender;
+  heritage?: UserHeritage;
   roleOrCallsign?: string;
   agencyOrDesk?: string;
   registeredAt?: string;

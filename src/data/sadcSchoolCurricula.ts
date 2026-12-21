@@ -214,7 +214,7 @@ export const SADC_COUNTRIES: SadcCountryCurriculum[] = [
     region: 'Southern',
     curriculumFramework: 'CAPS · DBE National Curriculum Statement',
     examBody: 'DBE / IEB / Umalusi',
-    instructionLanguages: '11+ Official Languages (Home Language) · English / Afrikaans',
+    instructionLanguages: '12 Official Languages (incl. South African Sign Language) · English / Afrikaans',
     exitQualification: 'National Senior Certificate (NSC / Matric)',
     phaseLabels: {
       grade_1_3: 'Foundation Phase (Grades 1–3)',
@@ -230,7 +230,7 @@ export const SADC_COUNTRIES: SadcCountryCurriculum[] = [
     },
     subjectsByPhase: {
       grade_1_3: [
-        s('Home Language (isiZulu / isiXhosa / Afrikaans / English / Sepedi / Sesotho)', 'Language', 'Phonics, early reading, handwriting, listening and speaking in the learner’s home language.'),
+        s('Home Language (isiZulu / isiXhosa / Afrikaans / English / Sepedi / Setswana / Sesotho / Xitsonga / siSwati / Tshivenda / isiNdebele / SASL)', 'Language', 'Phonics, early reading, handwriting, signing, listening and speaking in the learner’s home language.'),
         s('First Additional Language (English / Afrikaans)', 'Language', 'Everyday vocabulary, oral comprehension, and foundational sentence building.'),
         s('Mathematics', 'Core', 'Number sense, patterns, basic operations, space & shape, measurement, and data handling.'),
         s('Life Skills', 'Life & Heritage', 'Beginning knowledge, personal & social wellbeing, creative arts, and physical education.'),
@@ -268,7 +268,7 @@ export const SADC_COUNTRIES: SadcCountryCurriculum[] = [
         s('Tourism', 'Commerce', 'SADC destinations, hospitality, foreign exchange, sustainable tourism, and itineraries.'),
         s('Agricultural Sciences', 'Technical / Practical', 'Soil science, animal nutrition, genetics, agribusiness, and sustainable farming.'),
         s('Life Orientation', 'Life & Heritage', 'Compulsory NSC subject covering career pathways, democracy, ethics, and wellbeing.'),
-        s('Sport Business Management', 'Commerce', 'Applied pathway bridging matric Commerce & Life Orientation into university Sport Business.'),
+        s('Sport Business Management (Enrichment Track)', 'Commerce', 'Optional bridge pathway connecting matric Commerce & Life Orientation into university Sport Business (not a standalone DBE NSC exam subject).'),
       ],
     },
   },

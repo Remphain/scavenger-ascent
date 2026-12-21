@@ -243,6 +243,14 @@ export const LEFT_NAV_SECTIONS: LeftNavSection[] = [
         starter: false,
       },
       {
+        id: 'tools:business_retail',
+        label: 'Business & Retail',
+        description: 'Retail intelligence, supplier ledger & diagnosis',
+        tab: 'business_retail',
+        icon: Store,
+        starter: true,
+      },
+      {
         id: 'tools:trading',
         label: 'Trading & Strategy Lab',
         description: 'OHLCV market feeds & backtests',
@@ -258,8 +266,17 @@ export const LEFT_NAV_SECTIONS: LeftNavSection[] = [
     label: 'Settings and More',
     icon: Settings,
     defaultExpanded: false,
-    primaryItemId: 'settings_more:apk',
+    primaryItemId: 'settings_more:upgrades',
     items: [
+      {
+        id: 'settings_more:upgrades',
+        label: 'Upgrade Centre & Packs',
+        description: 'Import JSON packs, scanners & connectors',
+        tab: 'upgrades',
+        upgradeSubTab: 'packs',
+        icon: Wrench,
+        starter: true,
+      },
       {
         id: 'settings_more:apk',
         label: 'HTML to APK Builder',
