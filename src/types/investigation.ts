@@ -89,6 +89,11 @@ export interface SourceDoc {
   clusterId?: string;
   originStatus?: 'primary_record' | 'syndicated_wire' | 'original_candidate' | 'repeated_claim';
   repeatedFrom?: string;
+  pageCount?: number;
+  archivedSnapshotUrl?: string;
+  archivedAt?: string;
+  fullTextStoredId?: string;
+  fullTextCharCount?: number;
 }
 
 export interface Entity {
@@ -111,6 +116,7 @@ export interface SupportingSource {
   quote: string;
   text: string;
   date?: string;
+  pageNumber?: number;
 }
 
 export interface CounterEvidence {
@@ -134,6 +140,7 @@ export interface VerificationLog {
   at: string;
   action: string;
   grade: number;
+  reviewer?: string;
 }
 
 export interface Edge {
@@ -148,6 +155,9 @@ export interface Edge {
   contra: CounterEvidence[];
   primaryReviewed: boolean;
   ver: VerificationLog[];
+  competingStory?: string;
+  reviewedBy?: string;
+  reviewedAt?: string;
 }
 
 export interface TimelineEvent {
@@ -188,6 +198,117 @@ export interface SqueezeTrace {
   linkEvidence: string;
   counter: string;
   createdAt: string;
+}
+
+export type SqueezeThroughClassification =
+  | 'Documented funding'
+  | 'Documented access'
+  | 'Documented lobbying'
+  | 'Documented policy participation'
+  | 'Documented financial benefit'
+  | 'Direct influence evidenced'
+  | 'Indirect influence evidenced'
+  | 'Interest alignment'
+  | 'Opportunity without proven influence'
+  | 'Inference'
+  | 'Coincidence'
+  | 'Speculation'
+  | 'Unknown';
+
+export type SqueezeActivationMode = 'auto' | 'enabled' | 'dismissed';
+
+export interface SqueezeThroughLinkFinding {
+  id: string;
+  actor: string;
+  target: string;
+  classification: SqueezeThroughClassification;
+  epistemicStatus: 'established_fact' | 'inference' | 'disproved' | 'unproven';
+  date?: string;
+  quote: string;
+  sourceTitle: string;
+  sourceUrl: string;
+  provider: string;
+  evidenceGrade: number;
+  note: string;
+  counterEvidence?: string;
+}
+
+export interface SqueezeThroughTimelineStep {
+  id: string;
+  date: string;
+  stageTag:
+    | 'public_purpose'
+    | 'state_intervention'
+    | 'positioning'
+    | 'funding'
+    | 'access_lobbying'
+    | 'adoption'
+    | 'benefit'
+    | 'counter_evidence';
+  title: string;
+  actors: string;
+  detail: string;
+  sourceTitle: string;
+  sourceUrl: string;
+  epistemicStatus: 'established_fact' | 'inference' | 'disproved';
+}
+
+export interface SqueezeThroughCaseState {
+  frameworkId: string;
+  frameworkVersion: string;
+  activation: SqueezeActivationMode;
+  detected: boolean;
+  triggerScore: number;
+  matchedTriggers: string[];
+  lastAnalyzedAt: string;
+  roles: {
+    decisionMakers: string[];
+    donors: string[];
+    lobbyists: string[];
+    organisations: string[];
+    beneficiaries: string[];
+  };
+  summary: {
+    situationKind:
+      | 'documented_influence'
+      | 'opportunity_without_proven_influence'
+      | 'lobbying_without_proven_adoption'
+      | 'disproved_by_counter_evidence'
+      | 'broad_market_multiple_beneficiaries'
+      | 'public_interest_no_private_beneficiary'
+      | 'insufficient_records';
+    headline: string;
+    whatHappened: string;
+    whoBenefited: string;
+    whoHadAccess: string;
+    whatInfluenceIsEvidenced: string;
+    whatRemainsUnproven: string;
+  };
+  establishedFacts: string[];
+  inferencesAndUnproven: string[];
+  classifiedLinks: SqueezeThroughLinkFinding[];
+  timeline: SqueezeThroughTimelineStep[];
+  counterEvidence: Array<{
+    id: string;
+    statement: string;
+    sourceTitle: string;
+    sourceUrl: string;
+    disprovesClaim: boolean;
+  }>;
+  alternatives: string[];
+  evidenceGaps: string[];
+  disproofTests: string[];
+  systemContributions: {
+    scav: string;
+    forager: string;
+    ascent: string;
+    panoptic: string;
+    corvus: string;
+  };
+  stageProgress: Record<number, { checked: boolean; note?: string }>;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  reviewNotes?: string;
 }
 
 export type PanopticEvidenceClass =
@@ -441,6 +562,34 @@ export interface StructuredReport {
   }>;
   missingDocumentaryEvidence: string[];
   topNextLeads: string[];
+  actorRegister?: Array<{
+    name: string;
+    type: string;
+    rolesAndInterests: string;
+    sourceCount: number;
+  }>;
+  chronologySummary?: Array<{
+    date: string;
+    title: string;
+    source: string;
+    url?: string;
+  }>;
+  relationshipMapSummary?: Array<{
+    from: string;
+    relation: string;
+    to: string;
+    evidenceLevel: number;
+    status: ClaimStatus;
+    sourceCount: number;
+  }>;
+  counterEvidenceSummary?: Array<{
+    claim: string;
+    counterSummary: string;
+    status: string;
+    sourceUrl?: string;
+  }>;
+  falsificationTests?: string[];
+  researchLimitations?: string[];
   markdown: string;
 }
 
@@ -760,6 +909,7 @@ export interface OrchestrationSession {
   completedAt?: string;
   activeStageLabel: string;
   error?: string | null;
+  missingKeyNotice?: string | null;
   preliminary: {
     directSummary: string;
     needsDeeperInvestigation: boolean;
@@ -845,6 +995,133 @@ export interface InvestigationCaseSettings {
   preferredAdapters?: string[];
 }
 
+export type EvidenceClassification =
+  | 'documented_fact'
+  | 'allegation'
+  | 'opinion'
+  | 'inference'
+  | 'coincidence'
+  | 'speculation'
+  | 'unknown';
+
+export type ProposedRecordKind =
+  | 'actor'
+  | 'organisation'
+  | 'claim'
+  | 'source'
+  | 'event'
+  | 'relationship'
+  | 'contradiction'
+  | 'alternative_explanation';
+
+export interface ProposedRecordItem {
+  id: string;
+  kind: ProposedRecordKind;
+  title: string;
+  detail: string;
+  classification: EvidenceClassification;
+  speakerOrOrigin?: string;
+  exactWording?: string;
+  date?: string;
+  sourceTitle?: string;
+  sourceUrl?: string;
+  supportingPassage?: string;
+  fromEntity?: string;
+  relation?: RelationshipType;
+  toEntity?: string;
+  entityType?: Entity['type'];
+  counterEvidence?: string;
+  unresolvedQuestions?: string[];
+  reviewStatus: 'pending' | 'approved' | 'rejected';
+  requiresHumanReview: boolean;
+  reviewReason?: string;
+  dedupeKey: string;
+  duplicateWarning?: string;
+  createdAt: string;
+}
+
+export type InterviewClueCategory =
+  | 'person_org'
+  | 'business_interest'
+  | 'donation'
+  | 'request_recommendation'
+  | 'meeting_intro'
+  | 'promise_commitment'
+  | 'government_decision'
+  | 'contract_beneficiary'
+  | 'verification_needed'
+  | 'contradiction';
+
+export interface InterviewClue {
+  id: string;
+  category: InterviewClueCategory;
+  speaker: string;
+  exactWording: string;
+  date?: string;
+  sourceLocation?: string;
+  sourceTitle: string;
+  sourceUrl?: string;
+  entitiesMentioned: string[];
+  isResearchLead: true;
+  reviewStatus: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+}
+
+export interface InvestigationStagePrep {
+  stage: 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7;
+  title: string;
+  summary: string;
+  proposedItems: string[];
+  requiresHumanReview: string[];
+  status: 'prepared' | 'needs_sources' | 'human_reviewed';
+}
+
+export interface InvestigationPreparationPackage {
+  preparedAt: string;
+  question: string;
+  engineMode: AnalysisEngineMode;
+  aiProviderUsed?: string;
+  researchLimitations: string[];
+  sourceAccessSummary: Array<{
+    adapterOrUrl: string;
+    status: 'fetched' | 'inaccessible' | 'no_results' | 'unavailable';
+    note: string;
+  }>;
+  stages: InvestigationStagePrep[];
+}
+
+export type WorkflowKind = 'research' | 'education' | 'documents' | 'business' | 'creation';
+
+export interface ConversationalMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  createdAt: string;
+  workflow?: WorkflowKind;
+  attachmentNames?: string[];
+  attachedDocIds?: string[];
+  clarificationOptions?: Array<{
+    label: string;
+    workflow: WorkflowKind;
+    hint: string;
+  }>;
+  evidenceSummary?: {
+    directSummary: string;
+    verified: Array<{ statement: string; quote?: string; sourceTitle: string; sourceUrl?: string; pageNumber?: number; grade: number }>;
+    supportedConclusions: Array<{ statement: string; sources: string[]; grade: number }>;
+    inferences: Array<{ statement: string; basis: string }>;
+    possibleExplanations: string[];
+    speculation: string[];
+    contradictions: string[];
+    unknowns: string[];
+    limitations: string[];
+  };
+  nextSteps?: Array<{
+    label: string;
+    action: 'open_sources' | 'open_evidence' | 'open_chronology' | 'open_report' | 'deepen_search' | 'open_education' | 'open_business' | 'open_creation' | 'extract_docs';
+  }>;
+}
+
 export interface InvestigationCase {
   id: string;
   title: string;
@@ -852,6 +1129,9 @@ export interface InvestigationCase {
   question: string;
   scope: string;
   status?: InvestigationStatus;
+  workflowKind?: WorkflowKind;
+  workflowRationale?: string;
+  conversation?: ConversationalMessage[];
   domainClassifications?: string[];
   folder?: string;
   tags?: string[];
@@ -859,6 +1139,9 @@ export interface InvestigationCase {
   attachments?: InvestigationAttachment[];
   hypotheses?: InvestigationHypothesis[];
   generatedLeads?: InvestigationLead[];
+  proposedRecords?: ProposedRecordItem[];
+  interviewClues?: InterviewClue[];
+  preparation?: InvestigationPreparationPackage | null;
   caseSettings?: InvestigationCaseSettings;
   builderArtifacts?: InvestigationBuilderArtifact[];
   docs: SourceDoc[];
@@ -873,6 +1156,7 @@ export interface InvestigationCase {
   globalInterests?: GlobalInterestMap | null;
   events: TimelineEvent[];
   squeeze: SqueezeTrace[];
+  squeezeAnalysis?: SqueezeThroughCaseState | null;
   panoptic?: PanopticStudyState;
   killConditions: string[];
   ingestionSchedule?: IngestionSchedule;
@@ -892,6 +1176,7 @@ export interface InvestigationCase {
 }
 
 export type TabKey =
+  | 'home'
   | 'overview'
   | 'ascent_hub'
   | 'archive'
@@ -915,18 +1200,26 @@ export type TabKey =
   | 'audio'
   | 'adre'
   | 'mesh_portal'
+  | 'nearby_chat'
   | 'business_retail'
-  | 'tea_room';
+  | 'tea_room'
+  | 'library'
+  | 'spacetime'
+  | 'education'
+  | 'clarity_map'
+  | 'settings_hub'
+  | 'scav_3d';
 
 export type UserGender = 'male' | 'female' | 'other' | 'prefer_not_to_say';
 export type UserHeritage = 'xhosa' | 'coloured' | 'white' | 'zulu' | 'sotho' | 'other' | 'prefer_not_to_say';
 
 export interface UserProfile {
-  preferredName: string;
-  gender?: UserGender;
-  heritage?: UserHeritage;
+  firstName: string;
+  lastName: string;
+  birthYear?: number;
   roleOrCallsign?: string;
   agencyOrDesk?: string;
   registeredAt?: string;
+  preferredName?: string;
 }
 

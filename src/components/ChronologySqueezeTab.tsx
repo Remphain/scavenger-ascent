@@ -1,7 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Calendar,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Copy,
   Download,
   ExternalLink,
@@ -10,6 +13,8 @@ import {
   Layers,
   Plus,
   Printer,
+  RefreshCw,
+  Scale,
   ShieldAlert,
 } from 'lucide-react';
 import type {
@@ -17,15 +22,28 @@ import type {
   LegislativeOutcome,
   PanopticEvidenceClass,
   PanopticStudyState,
+  SqueezeThroughCaseState,
   SqueezeTrace,
   TimelineEvent,
+  TabKey,
 } from '../types/investigation.ts';
+import {
+  detectSqueezeThroughTriggers,
+  formatSqueezeThroughMarkdown,
+  getSqueezeFrameworkSpec,
+  runSqueezeThroughInvestigation,
+} from '../lib/squeezeThroughEngine.ts';
 
 interface ChronologySqueezeTabProps {
   activeCase: InvestigationCase;
+  currentReviewer?: string;
+  initialMode?: 'trace' | 'panoptic';
+  initialPanStage?: PanopticStageKey;
   onAddEvent: (ev: Omit<TimelineEvent, 'id' | 'createdAt'>) => void;
   onAddSqueeze: (sq: Omit<SqueezeTrace, 'id' | 'createdAt'>) => void;
   onUpdatePanoptic?: (panoptic: PanopticStudyState) => void;
+  onUpdateSqueezeAnalysis?: (squeezeAnalysis: SqueezeThroughCaseState | null) => void;
+  onNavigate?: (tab: TabKey, opts?: any) => void;
 }
 
 const DEFAULT_PANOPTIC = (): PanopticStudyState => ({
@@ -118,13 +136,43 @@ const PANOPTIC_STAGES: Array<{ key: PanopticStageKey; num: string; label: string
 
 export const ChronologySqueezeTab: React.FC<ChronologySqueezeTabProps> = ({
   activeCase,
+  currentReviewer = 'Lead Investigator',
+  initialMode,
+  initialPanStage,
   onAddEvent,
   onAddSqueeze,
   onUpdatePanoptic,
+  onUpdateSqueezeAnalysis,
+  onNavigate,
 }) => {
-  const [mode, setMode] = useState<'trace' | 'panoptic'>('trace');
-  const [panStage, setPanStage] = useState<PanopticStageKey>('decision');
+  const [mode, setMode] = useState<'trace' | 'panoptic'>(initialMode || 'trace');
+  const [panStage, setPanStage] = useState<PanopticStageKey>(initialPanStage || 'decision');
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [sqOpenLinks, setSqOpenLinks] = useState(false);
+  const [sqOpenTimeline, setSqOpenTimeline] = useState(false);
+  const [sqOpenCounter, setSqOpenCounter] = useState(false);
+  const [sqOpenStages, setSqOpenStages] = useState(false);
+
+  const sqSpec = useMemo(() => getSqueezeFrameworkSpec(), []);
+  const sqTrigger = useMemo(() => detectSqueezeThroughTriggers(activeCase), [activeCase]);
+  const sqState = useMemo<SqueezeThroughCaseState | null>(() => {
+    if (activeCase.squeezeAnalysis) return activeCase.squeezeAnalysis;
+    if (sqTrigger.detected) return runSqueezeThroughInvestigation(activeCase, 'auto');
+    return null;
+  }, [activeCase, sqTrigger.detected]);
+  const [sqReviewNote, setSqReviewNote] = useState<string>(sqState?.reviewNotes || '');
+
+  useEffect(() => {
+    setSqReviewNote(sqState?.reviewNotes || '');
+  }, [sqState?.reviewNotes]);
+
+  useEffect(() => {
+    if (initialMode) setMode(initialMode);
+  }, [initialMode]);
+
+  useEffect(() => {
+    if (initialPanStage) setPanStage(initialPanStage);
+  }, [initialPanStage]);
 
   // Classic Chronology & Squeeze state
   const [evDate, setEvDate] = useState('');
@@ -176,7 +224,7 @@ export const ChronologySqueezeTab: React.FC<ChronologySqueezeTabProps> = ({
   const [accDate, setAccDate] = useState('');
   const [accReq, setAccReq] = useState('');
   const [accUrl, setAccUrl] = useState('');
-  const [accProven, setAccProven] = useState(false);
+  const [accMechanismLinked, setAccMechanismLinked] = useState(false);
 
   // Stage 6 mechanism form
   const [mechType, setMechType] = useState<'contract' | 'statute' | 'budget' | 'institutional'>('contract');
@@ -332,7 +380,7 @@ export const ChronologySqueezeTab: React.FC<ChronologySqueezeTabProps> = ({
       `## 5. Documented Access & Influence (${panoptic.accessInfluence.length})`,
       '> Guardrail: Opportunity/access alone does NOT prove improper influence without a documented legal mechanism link.',
       ...panoptic.accessInfluence.map(
-        (a) => `- ${a.actor} → ${a.recipient} (${a.date || 'undated'}, ${a.channel}) [${a.isInfluenceProven ? 'Mechanism Linked' : 'Access Only'}]: ${a.documentedRequest}`
+        (a) => `- ${a.actor} → ${a.recipient} (${a.date || 'undated'}, ${a.channel}) [${a.isInfluenceProven ? 'unproven (so far) — mechanism doc referenced' : 'unproven (so far) — access only'}]: ${a.documentedRequest}`
       ),
       '',
       `## 6. Operational Mechanisms (${panoptic.mechanisms.length})`,
@@ -377,11 +425,14 @@ export const ChronologySqueezeTab: React.FC<ChronologySqueezeTabProps> = ({
       <div className="p-4 bg-white dark:bg-[#1E222D] border border-[#E2E8F0] dark:border-[#2A2E39] rounded-xl flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="text-[11px] uppercase tracking-wider font-semibold text-[#D97706]">
-            PANOPTIC Forensics &amp; Mechanism Tracer
+            Timeline &amp; Influence Tracer (PANOPTIC)
           </div>
           <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-            Chronology, Squeeze Through &amp; 14-Stage Decision-to-Outcome Workbench
+            Chronology &amp; Who Pushed What Through
           </h2>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Put events in date order and trace step-by-step how a request or proposal turned into an official decision.
+          </p>
         </div>
         <div className="flex items-center gap-1.5 text-xs">
           <button
@@ -408,6 +459,17 @@ export const ChronologySqueezeTab: React.FC<ChronologySqueezeTabProps> = ({
             <Layers className="w-3.5 h-3.5" />
             PANOPTIC 14-Stage Dossier
           </button>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('scav_3d', { mode3d: 'chronology' })}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md font-semibold border border-purple-300 dark:border-purple-800 bg-purple-50 dark:bg-purple-950/40 text-purple-700 dark:text-purple-300 hover:bg-purple-600 hover:text-white transition-colors"
+              title="Open full interactive 3D timeline space-time helix with OrbitControls"
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              <span>3D Timeline Helix →</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -416,6 +478,552 @@ export const ChronologySqueezeTab: React.FC<ChronologySqueezeTabProps> = ({
           {saveNotice}
         </div>
       )}
+
+      {/* Unified SCAVENGER Squeeze Through Capability (scav-squeeze-through-001) */}
+      <section className="p-4 sm:p-5 bg-white dark:bg-[#1E222D] border border-[#E2E8F0] dark:border-[#2A2E39] rounded-xl space-y-4 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-[#2962FF] dark:text-[#60A5FA]">
+                <Scale className="w-3.5 h-3.5 shrink-0" />
+                {sqSpec.title} · v{sqSpec.version}
+              </span>
+              <span
+                className={`px-2 py-0.5 text-[10px] font-semibold rounded border ${
+                  sqState?.activation === 'dismissed'
+                    ? 'border-slate-300 dark:border-slate-700 text-slate-500'
+                    : sqTrigger.detected
+                    ? 'border-amber-300 dark:border-amber-700 bg-amber-50/80 dark:bg-amber-950/40 text-amber-800 dark:text-amber-300'
+                    : sqState?.activation === 'enabled'
+                    ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50/80 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                {sqState?.activation === 'dismissed'
+                  ? 'Dismissed'
+                  : sqTrigger.detected
+                  ? `Auto-Triggered (${sqTrigger.triggerScore}/5)`
+                  : sqState?.activation === 'enabled'
+                  ? 'Manually Activated'
+                  : 'Standby'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed break-words">
+              {sqSpec.operatingPrinciple}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const next = runSqueezeThroughInvestigation(activeCase, 'enabled');
+                onUpdateSqueezeAnalysis?.(next);
+                setSaveNotice('Squeeze Through assessment updated and persisted.');
+                setTimeout(() => setSaveNotice(null), 2500);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-[#2962FF] text-white rounded-md hover:bg-blue-700 whitespace-nowrap"
+            >
+              <RefreshCw className="w-3.5 h-3.5" />
+              {sqState && sqState.activation !== 'dismissed' ? 'Re-Analyze' : 'Activate Squeeze Through'}
+            </button>
+
+            {sqState && sqState.activation !== 'dismissed' && (
+              <button
+                type="button"
+                onClick={() => {
+                  onUpdateSqueezeAnalysis?.({ ...sqState, activation: 'dismissed' });
+                  setSaveNotice('Squeeze Through dismissed for this investigation.');
+                  setTimeout(() => setSaveNotice(null), 2500);
+                }}
+                className="px-2.5 py-1.5 text-xs font-medium border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-600 dark:text-slate-300 rounded-md hover:bg-slate-50 dark:hover:bg-[#2A2E39] whitespace-nowrap"
+              >
+                Dismiss
+              </button>
+            )}
+
+            {sqState && sqState.activation !== 'dismissed' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const md = formatSqueezeThroughMarkdown(activeCase, sqState);
+                    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+                    const a = document.createElement('a');
+                    a.href = URL.createObjectURL(blob);
+                    a.download = `squeeze-through-${activeCase.id}-${new Date().toISOString().slice(0, 10)}.md`;
+                    a.click();
+                    URL.revokeObjectURL(a.href);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-[#E2E8F0] dark:border-[#2A2E39] rounded-md hover:bg-slate-50 dark:hover:bg-[#2A2E39] whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export .md
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const payload = JSON.stringify(
+                      {
+                        schema: 'scav8.squeeze-through-findings',
+                        frameworkId: sqState.frameworkId,
+                        caseId: activeCase.id,
+                        caseTitle: activeCase.title,
+                        exportedAt: new Date().toISOString(),
+                        findings: sqState,
+                      },
+                      null,
+                      2
+                    );
+                    const blob = new Blob([payload], { type: 'application/json' });
+                    const a = document.createElement('a');
+                    a.href = URL.createObjectURL(blob);
+                    a.download = `squeeze-through-${activeCase.id}-${new Date().toISOString().slice(0, 10)}.json`;
+                    a.click();
+                    URL.revokeObjectURL(a.href);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-[#E2E8F0] dark:border-[#2A2E39] rounded-md hover:bg-slate-50 dark:hover:bg-[#2A2E39] whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export .json
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {sqState && sqState.activation !== 'dismissed' ? (
+          <div className="space-y-4 text-xs">
+            {/* Concise Executive Summary */}
+            <div className="p-3.5 rounded-lg bg-[#F8FAFC] dark:bg-[#131722] border border-[#E2E8F0] dark:border-[#2A2E39] space-y-2 min-w-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-sm font-semibold text-slate-900 dark:text-white break-words">
+                  {sqState.summary.headline}
+                </div>
+                <span className="font-mono-tabular text-[11px] px-2 py-0.5 rounded bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
+                  {sqState.summary.situationKind.replace(/_/g, ' ')}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-xs text-slate-700 dark:text-slate-300">
+                <div className="min-w-0 break-words">
+                  <span className="font-semibold text-slate-900 dark:text-white">What Happened: </span>
+                  {sqState.summary.whatHappened}
+                </div>
+                <div className="min-w-0 break-words">
+                  <span className="font-semibold text-slate-900 dark:text-white">Who Benefited: </span>
+                  {sqState.summary.whoBenefited}
+                </div>
+                <div className="min-w-0 break-words">
+                  <span className="font-semibold text-slate-900 dark:text-white">Who Had Access: </span>
+                  {sqState.summary.whoHadAccess}
+                </div>
+                <div className="min-w-0 break-words">
+                  <span className="font-semibold text-slate-900 dark:text-white">Influence Evidenced: </span>
+                  {sqState.summary.whatInfluenceIsEvidenced}
+                </div>
+              </div>
+              <div className="pt-1.5 border-t border-[#E2E8F0] dark:border-[#2A2E39] text-amber-800 dark:text-amber-300 break-words">
+                <span className="font-semibold">What Remains Unproven: </span>
+                {sqState.summary.whatRemainsUnproven}
+              </div>
+            </div>
+
+            {/* Established Facts vs. Inferences & Unproven */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="p-3 rounded-lg border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50/40 dark:bg-emerald-950/10 space-y-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 font-semibold text-emerald-900 dark:text-emerald-300">
+                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                  Established Documentary Facts ({sqState.establishedFacts.length})
+                </div>
+                {sqState.establishedFacts.length === 0 ? (
+                  <p className="text-slate-500 dark:text-slate-400">
+                    No quote-verified relationship facts established yet.
+                  </p>
+                ) : (
+                  <ul className="space-y-1.5 text-slate-700 dark:text-slate-300">
+                    {sqState.establishedFacts.map((fact, idx) => (
+                      <li key={idx} className="break-words leading-relaxed">
+                        • {fact}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
+              <div className="p-3 rounded-lg border border-amber-200 dark:border-amber-900/60 bg-amber-50/40 dark:bg-amber-950/10 space-y-1.5 min-w-0">
+                <div className="flex items-center gap-1.5 font-semibold text-amber-900 dark:text-amber-300">
+                  <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                  Inferences, Unproven Claims &amp; Guardrails ({sqState.inferencesAndUnproven.length})
+                </div>
+                {sqState.inferencesAndUnproven.length === 0 ? (
+                  <p className="text-slate-500 dark:text-slate-400">
+                    All traced links have documentary backing; remain alert for omitted context.
+                  </p>
+                ) : (
+                  <ul className="space-y-1.5 text-slate-700 dark:text-slate-300">
+                    {sqState.inferencesAndUnproven.map((inf, idx) => (
+                      <li key={idx} className="break-words leading-relaxed">
+                        • {inf}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+
+            {/* Multi-Actor Role Resolution */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+              <div className="p-2.5 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722] min-w-0">
+                <div className="text-[10px] uppercase text-slate-500 font-semibold">
+                  Decision-Makers ({sqState.roles.decisionMakers.length})
+                </div>
+                <div className="mt-1 text-slate-800 dark:text-slate-200 break-words">
+                  {sqState.roles.decisionMakers.join(', ') || 'None identified'}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722] min-w-0">
+                <div className="text-[10px] uppercase text-slate-500 font-semibold">
+                  Donors / Funders ({sqState.roles.donors.length})
+                </div>
+                <div className="mt-1 text-slate-800 dark:text-slate-200 break-words">
+                  {sqState.roles.donors.join(', ') || 'None recorded'}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722] min-w-0">
+                <div className="text-[10px] uppercase text-slate-500 font-semibold">
+                  Lobbyists / Access ({sqState.roles.lobbyists.length})
+                </div>
+                <div className="mt-1 text-slate-800 dark:text-slate-200 break-words">
+                  {sqState.roles.lobbyists.join(', ') || 'None recorded'}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722] min-w-0">
+                <div className="text-[10px] uppercase text-slate-500 font-semibold">
+                  Beneficiaries ({sqState.roles.beneficiaries.length})
+                </div>
+                <div className="mt-1 text-slate-800 dark:text-slate-200 break-words">
+                  {sqState.roles.beneficiaries.join(', ') || 'None identified'}
+                </div>
+              </div>
+            </div>
+
+            {/* Expandable Trails */}
+            <div className="space-y-2">
+              {/* 1. Relationship & Provenance Trails */}
+              <div className="border border-[#E2E8F0] dark:border-[#2A2E39] rounded-lg overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setSqOpenLinks((v) => !v)}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#F8FAFC] dark:bg-[#131722] font-semibold text-left"
+                >
+                  <span className="truncate">
+                    Classified Relationship &amp; Provenance Trails ({sqState.classifiedLinks.length})
+                  </span>
+                  {sqOpenLinks ? <ChevronDown className="w-4 h-4 shrink-0" /> : <ChevronRight className="w-4 h-4 shrink-0" />}
+                </button>
+                {sqOpenLinks && (
+                  <div className="p-3 divide-y divide-[#E2E8F0] dark:divide-[#2A2E39] space-y-2">
+                    {sqState.classifiedLinks.length === 0 ? (
+                      <p className="text-slate-500">No relationships classified from current documents.</p>
+                    ) : (
+                      sqState.classifiedLinks.map((lnk) => (
+                        <div key={lnk.id} className="pt-2 first:pt-0 space-y-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 text-[10px] font-semibold rounded bg-blue-100/80 dark:bg-blue-950/60 text-blue-900 dark:text-blue-200">
+                              {lnk.classification}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 text-[10px] font-mono-tabular rounded ${
+                                lnk.epistemicStatus === 'disproved'
+                                  ? 'bg-red-100 dark:bg-red-950/60 text-red-800 dark:text-red-300'
+                                  : lnk.epistemicStatus === 'established_fact'
+                                  ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300'
+                                  : 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300'
+                              }`}
+                            >
+                              {lnk.epistemicStatus} · Grade {lnk.evidenceGrade}/7
+                            </span>
+                            {lnk.date && <span className="text-slate-500 font-mono-tabular">{lnk.date}</span>}
+                          </div>
+                          <div className="font-semibold text-slate-900 dark:text-white break-words">
+                            {lnk.actor} → {lnk.target}
+                          </div>
+                          <blockquote className="p-2 bg-[#F8FAFC] dark:bg-[#131722] border-l-2 border-[#2962FF] text-slate-700 dark:text-slate-300 break-words">
+                            &ldquo;{lnk.quote}&rdquo;
+                          </blockquote>
+                          <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-2 break-words">
+                            <span>{lnk.sourceTitle} ({lnk.provider})</span>
+                            {lnk.sourceUrl && (
+                              <a
+                                href={lnk.sourceUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[#2962FF] hover:underline"
+                              >
+                                Source <ExternalLink className="w-3 h-3" />
+                              </a>
+                            )}
+                          </div>
+                          {lnk.counterEvidence && (
+                            <div className="text-[11px] text-red-700 dark:text-red-400 break-words">
+                              Counter-evidence: {lnk.counterEvidence}
+                            </div>
+                          )}
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* 2. Chronological Sequence */}
+              <div className="border border-[#E2E8F0] dark:border-[#2A2E39] rounded-lg overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setSqOpenTimeline((v) => !v)}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#F8FAFC] dark:bg-[#131722] font-semibold text-left"
+                >
+                  <span className="truncate">
+                    Ordered Chronology Chain ({sqState.timeline.length})
+                  </span>
+                  {sqOpenTimeline ? <ChevronDown className="w-4 h-4 shrink-0" /> : <ChevronRight className="w-4 h-4 shrink-0" />}
+                </button>
+                {sqOpenTimeline && (
+                  <div className="p-3 divide-y divide-[#E2E8F0] dark:divide-[#2A2E39]">
+                    {sqState.timeline.length === 0 ? (
+                      <p className="text-slate-500">No chronological steps extracted yet.</p>
+                    ) : (
+                      sqState.timeline.map((step) => (
+                        <div key={step.id} className="py-2 first:pt-0 space-y-0.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                            <span className="font-mono-tabular font-semibold text-[#2962FF]">
+                              {step.date}
+                            </span>
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+                              {step.stageTag}
+                            </span>
+                            <span className="text-slate-500 break-words">{step.actors}</span>
+                          </div>
+                          <div className="text-slate-800 dark:text-slate-200 font-medium break-words">
+                            {step.detail}
+                          </div>
+                          <div className="text-[11px] text-slate-500 break-words">
+                            Source: {step.sourceTitle}
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* 3. Counter-Evidence, Alternatives, Falsification & Gaps */}
+              <div className="border border-[#E2E8F0] dark:border-[#2A2E39] rounded-lg overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setSqOpenCounter((v) => !v)}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#F8FAFC] dark:bg-[#131722] font-semibold text-left"
+                >
+                  <span className="truncate">
+                    Counter-Evidence ({sqState.counterEvidence.length}), Alternatives ({sqState.alternatives.length}) &amp; Gaps ({sqState.evidenceGaps.length})
+                  </span>
+                  {sqOpenCounter ? <ChevronDown className="w-4 h-4 shrink-0" /> : <ChevronRight className="w-4 h-4 shrink-0" />}
+                </button>
+                {sqOpenCounter && (
+                  <div className="p-3 space-y-3 min-w-0">
+                    <div>
+                      <div className="font-semibold text-slate-900 dark:text-white mb-1">
+                        Counter-Evidence &amp; Disproof Records
+                      </div>
+                      {sqState.counterEvidence.length === 0 ? (
+                        <p className="text-slate-500">None recorded yet — actively search rebuttals and audit findings.</p>
+                      ) : (
+                        <ul className="space-y-1.5">
+                          {sqState.counterEvidence.map((ce) => (
+                            <li
+                              key={ce.id}
+                              className={`p-2 rounded border break-words ${
+                                ce.disprovesClaim
+                                  ? 'border-red-200 dark:border-red-900/60 bg-red-50/50 dark:bg-red-950/20 text-red-900 dark:text-red-200'
+                                  : 'border-[#E2E8F0] dark:border-[#2A2E39]'
+                              }`}
+                            >
+                              {ce.disprovesClaim && <strong>[DISPROVES] </strong>}
+                              {ce.statement} <span className="text-slate-500">({ce.sourceTitle})</span>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+
+                    {sqState.alternatives.length > 0 && (
+                      <div>
+                        <div className="font-semibold text-slate-900 dark:text-white mb-1">
+                          Alternative Non-Corrupt / Public-Interest Explanations
+                        </div>
+                        <ul className="space-y-1 text-slate-700 dark:text-slate-300">
+                          {sqState.alternatives.map((alt, i) => (
+                            <li key={i} className="break-words">• {alt}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div>
+                        <div className="font-semibold text-slate-900 dark:text-white mb-1">
+                          Falsification Tests
+                        </div>
+                        <ul className="space-y-1 text-slate-600 dark:text-slate-400">
+                          {sqState.disproofTests.map((dt, i) => (
+                            <li key={i} className="break-words">• {dt}</li>
+                          ))}
+                        </ul>
+                      </div>
+                      <div>
+                        <div className="font-semibold text-slate-900 dark:text-white mb-1">
+                          Evidence Gaps (FORAGER)
+                        </div>
+                        <ul className="space-y-1 text-slate-600 dark:text-slate-400">
+                          {sqState.evidenceGaps.length === 0 ? (
+                            <li>No major structural record gaps flagged.</li>
+                          ) : (
+                            sqState.evidenceGaps.map((g, i) => (
+                              <li key={i} className="break-words">• {g}</li>
+                            ))
+                          )}
+                        </ul>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 4. 8-Stage Checklist & Cross-System Contribution */}
+              <div className="border border-[#E2E8F0] dark:border-[#2A2E39] rounded-lg overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setSqOpenStages((v) => !v)}
+                  className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 bg-[#F8FAFC] dark:bg-[#131722] font-semibold text-left"
+                >
+                  <span className="truncate">
+                    8-Stage Framework Checklist &amp; Cross-System Links (SCAV · FORAGER · ASCENT · PANOPTIC · CORVUS)
+                  </span>
+                  {sqOpenStages ? <ChevronDown className="w-4 h-4 shrink-0" /> : <ChevronRight className="w-4 h-4 shrink-0" />}
+                </button>
+                {sqOpenStages && (
+                  <div className="p-3 space-y-3 min-w-0">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {sqSpec.stages.map((st) => {
+                        const prog = sqState.stageProgress[st.stage] || { checked: false, note: '' };
+                        return (
+                          <div
+                            key={st.stage}
+                            className="p-2.5 rounded border border-[#E2E8F0] dark:border-[#2A2E39] space-y-1 min-w-0"
+                          >
+                            <label className="flex items-start gap-2 cursor-pointer font-semibold">
+                              <input
+                                type="checkbox"
+                                checked={prog.checked}
+                                onChange={(e) => {
+                                  if (!onUpdateSqueezeAnalysis) return;
+                                  onUpdateSqueezeAnalysis({
+                                    ...sqState,
+                                    stageProgress: {
+                                      ...sqState.stageProgress,
+                                      [st.stage]: {
+                                        ...prog,
+                                        checked: e.target.checked,
+                                      },
+                                    },
+                                  });
+                                }}
+                                className="mt-0.5 shrink-0"
+                              />
+                              <span className="break-words">
+                                Stage {st.stage}: {st.name}
+                              </span>
+                            </label>
+                            {prog.note && (
+                              <div className="pl-6 text-[11px] text-[#089981] break-words">
+                                {prog.note}
+                              </div>
+                            )}
+                            {st.questions.length > 0 && (
+                              <ul className="pl-6 list-disc text-[11px] text-slate-500 dark:text-slate-400 space-y-0.5">
+                                {st.questions.slice(0, 2).map((q, qi) => (
+                                  <li key={qi} className="break-words">{q}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    <div className="p-2.5 rounded bg-[#F8FAFC] dark:bg-[#131722] border border-[#E2E8F0] dark:border-[#2A2E39] space-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                      <div className="break-words"><strong>SCAV:</strong> {sqState.systemContributions.scav}</div>
+                      <div className="break-words"><strong>FORAGER:</strong> {sqState.systemContributions.forager}</div>
+                      <div className="break-words"><strong>ASCENT:</strong> {sqState.systemContributions.ascent}</div>
+                      <div className="break-words"><strong>PANOPTIC:</strong> {sqState.systemContributions.panoptic}</div>
+                      <div className="break-words"><strong>CORVUS:</strong> {sqState.systemContributions.corvus}</div>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Analyst Human-Review Sign-Off */}
+            {onUpdateSqueezeAnalysis && (
+              <div className="p-3 rounded-lg border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722] space-y-2 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900 dark:text-white">
+                    Analyst Review Sign-Off
+                  </span>
+                  {sqState.reviewedBy && (
+                    <span className="font-mono-tabular text-[11px] text-emerald-700 dark:text-emerald-400">
+                      Signed by {sqState.reviewedBy}
+                      {sqState.reviewedAt ? ` · ${sqState.reviewedAt.slice(0, 16).replace('T', ' ')} UTC` : ''}
+                    </span>
+                  )}
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={sqReviewNote}
+                    onChange={(e) => setSqReviewNote(e.target.value)}
+                    placeholder="Record final adjudication notes, unresolved gaps, or approval rationale..."
+                    className="flex-1 min-w-0 px-2.5 py-2 text-xs bg-white dark:bg-[#1E222D] border border-[#E2E8F0] dark:border-[#2A2E39] rounded-md"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const now = new Date().toISOString();
+                      onUpdateSqueezeAnalysis({
+                        ...sqState,
+                        reviewedBy: currentReviewer,
+                        reviewedAt: now,
+                        reviewNotes: sqReviewNote.trim() || undefined,
+                      });
+                      setSaveNotice(`Squeeze Through sign-off recorded by ${currentReviewer}.`);
+                      setTimeout(() => setSaveNotice(null), 2500);
+                    }}
+                    className="px-3 py-2 text-xs font-semibold bg-slate-900 dark:bg-white text-white dark:text-slate-900 rounded-md whitespace-nowrap shrink-0 min-h-[38px]"
+                  >
+                    Record Sign-Off ({currentReviewer})
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div className="text-xs text-slate-500 dark:text-slate-400 break-words">
+            {sqState?.activation === 'dismissed'
+              ? 'Squeeze Through is currently dismissed for this investigation. Click "Activate Squeeze Through" to re-evaluate policy opportunities, donors, lobbying access, and counter-evidence.'
+              : 'No automatic policy-benefit triggers detected yet. Click "Activate Squeeze Through" anytime to manually run the 8-stage assessment on this dossier.'}
+          </div>
+        )}
+      </section>
 
       {mode === 'trace' ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
@@ -958,8 +1566,8 @@ export const ChronologySqueezeTab: React.FC<ChronologySqueezeTabProps> = ({
                 <textarea rows={2} value={accReq} onChange={(e) => setAccReq(e.target.value)} placeholder="Documented request or submission..." className="w-full px-3 py-2 bg-[#F8FAFC] dark:bg-[#131722] border border-[#E2E8F0] dark:border-[#2A2E39] rounded" />
                 <input type="url" value={accUrl} onChange={(e) => setAccUrl(e.target.value)} placeholder="Source URL" className="w-full px-3 py-2 bg-[#F8FAFC] dark:bg-[#131722] border border-[#E2E8F0] dark:border-[#2A2E39] rounded" />
                 <label className="flex items-center gap-2 cursor-pointer">
-                  <input type="checkbox" checked={accProven} onChange={(e) => setAccProven(e.target.checked)} />
-                  <span>Mechanism document directly shows this submission shaped the adopted clause</span>
+                  <input type="checkbox" checked={accMechanismLinked} onChange={(e) => setAccMechanismLinked(e.target.checked)} />
+                  <span>Flag: mechanism document references this submission (still needs review, not a verdict)</span>
                 </label>
                 <button
                   type="button"
@@ -968,10 +1576,10 @@ export const ChronologySqueezeTab: React.FC<ChronologySqueezeTabProps> = ({
                     commitPanoptic({
                       accessInfluence: [
                         ...panoptic.accessInfluence,
-                        { id: 'acc_' + Date.now().toString(36), actor: accActor.trim(), recipient: accRecip.trim(), channel: accChan.trim(), date: accDate, documentedRequest: accReq.trim(), sourceUrl: accUrl.trim(), isInfluenceProven: accProven },
+                        { id: 'acc_' + Date.now().toString(36), actor: accActor.trim(), recipient: accRecip.trim(), channel: accChan.trim(), date: accDate, documentedRequest: accReq.trim(), sourceUrl: accUrl.trim(), isInfluenceProven: accMechanismLinked },
                       ],
                     }, 'Recorded Stage 05 Access event.');
-                    setAccActor(''); setAccRecip(''); setAccChan(''); setAccDate(''); setAccReq(''); setAccUrl(''); setAccProven(false);
+                    setAccActor(''); setAccRecip(''); setAccChan(''); setAccDate(''); setAccReq(''); setAccUrl(''); setAccMechanismLinked(false);
                   }}
                   className="px-4 py-2 bg-[#D97706] text-white font-semibold rounded-md"
                 >
@@ -981,7 +1589,11 @@ export const ChronologySqueezeTab: React.FC<ChronologySqueezeTabProps> = ({
                   {panoptic.accessInfluence.map((a) => (
                     <div key={a.id} className="py-2">
                       <strong>{a.actor} → {a.recipient}</strong> ({a.date || 'undated'}) —{' '}
-                      <span className="font-semibold text-[#D97706]">{a.isInfluenceProven ? 'Mechanism Linked' : 'Access / Opportunity Only'}</span>
+                      <span className="font-semibold text-[#D97706]">
+                        {a.isInfluenceProven
+                          ? 'unproven (so far) · mechanism doc referenced'
+                          : 'unproven (so far) · access only'}
+                      </span>
                       <div className="text-slate-600 dark:text-slate-300">{a.documentedRequest}</div>
                     </div>
                   ))}

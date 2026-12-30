@@ -12,6 +12,14 @@ import {
 } from 'lucide-react';
 import type { SourceDoc } from '../types/investigation.ts';
 import { processFolderOrFiles, type FolderImportSummary } from '../lib/folderImporter.ts';
+import { observeHostEvent } from '../lib/selfImprovementGraph.ts';
+import {
+  ingestDocumentIntoVault,
+  loadMemoryVault,
+  loadPrivacyGovernance,
+  saveMemoryVault,
+  type ExtractionStatus as VaultExtractionStatus,
+} from '../lib/scavMemoryEngine.ts';
 
 interface FolderImportPanelProps {
   existingDocs: SourceDoc[];
@@ -32,10 +40,14 @@ export const FolderImportPanel: React.FC<FolderImportPanelProps> = ({
   const [progress, setProgress] = useState<{ cur: number; total: number; label: string } | null>(null);
   const [summary, setSummary] = useState<FolderImportSummary | null>(null);
   const [pending7zFiles, setPending7zFiles] = useState<File[] | null>(null);
+  const [lastBatchFiles, setLastBatchFiles] = useState<File[] | null>(null);
   const [ephemeralPassword, setEphemeralPassword] = useState('');
+  const [retryPassword, setRetryPassword] = useState('');
+  const [vaultSyncNote, setVaultSyncNote] = useState<string | null>(null);
 
   const runBatch = async (files: File[], password?: string) => {
     if (!files.length) return;
+    setLastBatchFiles(files);
     setBusy(true);
     setPaused(false);
     pauseRef.current = false;
@@ -49,12 +61,59 @@ export const FolderImportPanel: React.FC<FolderImportPanelProps> = ({
         shouldCancel: () => cancelRef.current,
       });
       setSummary(res);
+      if (res.failed > 0 || res.unsupported > 0) {
+        observeHostEvent({
+          type: 'failure',
+          source: 'forager:folder_archive_import',
+          summary: `Import batch ended with ${res.failed} failed and ${res.unsupported} unsupported/decoder item(s) out of ${files.length} file(s).`,
+          expected: 'All folder and archive entries extract cleanly without failed items.',
+          evidence_ref: `folder_import:${new Date().toISOString()}:${files.length}`,
+        });
+      }
       if (res.docs.length > 0) {
+        const vault = loadMemoryVault();
+        const privacy = loadPrivacyGovernance();
+        let vaulted = 0;
+        let quarantined = 0;
+        let blocked = 0;
+        for (const d of res.docs) {
+          const extStatus: VaultExtractionStatus = d.text?.trim() ? 'ok' : 'no-text-layer';
+          const ing = ingestDocumentIntoVault(
+            vault,
+            {
+              title: d.title,
+              content: d.text || d.title,
+              sourceUrl: d.url,
+              eventDate: d.date,
+              fileName: d.title,
+              collectedBy: 'folder-importer',
+              extractionStatus: extStatus,
+            },
+            privacy
+          );
+          if (!ing.ok) {
+            blocked++;
+          } else if (!ing.duplicate) {
+            vaulted++;
+            if (ing.candidateAction) quarantined++;
+          }
+        }
+        saveMemoryVault(vault);
+        const note = `Memory vault: ${vaulted} record(s) archived, ${quarantined} action(s) quarantined${blocked ? `, ${blocked} privacy-blocked` : ''}`;
+        setVaultSyncNote(note);
         onImportDocs(
           res.docs,
-          `Folder import: ${res.imported} imported, ${res.duplicates} duplicate(s), ${res.needsReview} need review, ${res.unsupported} unsupported, ${res.failed} failed`
+          `Folder import: ${res.imported} imported, ${res.duplicates} duplicate(s), ${res.needsReview} need review, ${res.unsupported} unsupported, ${res.failed} failed · ${note}`
         );
       }
+    } catch (err: any) {
+      observeHostEvent({
+        type: 'failure',
+        source: 'forager:folder_archive_import',
+        summary: err?.message || 'Folder/archive import crashed mid-loading.',
+        expected: 'Folder and archive batch extraction finishes cleanly.',
+        evidence_ref: `folder_import_crash:${Date.now()}`,
+      });
     } finally {
       // Wipe password from React memory immediately — never saved, never logged
       setEphemeralPassword('');
@@ -67,6 +126,7 @@ export const FolderImportPanel: React.FC<FolderImportPanelProps> = ({
   const handleSelected = (list: FileList | null) => {
     if (!list || list.length === 0) return;
     const arr = Array.from(list);
+    setLastBatchFiles(arr);
     const has7z = arr.some((f) => f.name.toLowerCase().endsWith('.7z'));
     if (has7z) {
       setPending7zFiles(arr);
@@ -84,7 +144,7 @@ export const FolderImportPanel: React.FC<FolderImportPanelProps> = ({
             Whole-Folder &amp; Archive Auto-Importer
           </h3>
           <p className="text-slate-500 dark:text-slate-400">
-            Select an entire educational folder (subfolders included), PDFs, Office files (DOCX/PPTX/XLSX), text files, or ZIP archives. SCAVENGER scans recursively, keeps relative path provenance, extracts text locally, and auto-designates Stage, Faculty, Language, Level, and USER/SELF route.
+            Select an entire educational folder (subfolders included), PDFs, Office files (DOCX/PPTX/XLSX), text files, or ZIP archives. SCAVENGER scans recursively, keeps relative path provenance, extracts full documents locally (all pages, no character cap, backed by IndexedDB for large files), auto-archives into the Memory Vault (Records + Notes + Quarantine), and auto-designates Stage, Faculty, Language, Level, and USER/SELF route.
           </p>
         </div>
 
@@ -173,7 +233,7 @@ export const FolderImportPanel: React.FC<FolderImportPanelProps> = ({
               }}
               className="px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-semibold"
             >
-              Inspect Archive
+              Decrypt &amp; Extract Archive
             </button>
           </div>
         </div>
@@ -230,7 +290,49 @@ export const FolderImportPanel: React.FC<FolderImportPanelProps> = ({
             <span className="text-amber-600 dark:text-amber-400">{summary.needsReview} needs_review</span>
             <span className="text-orange-600 dark:text-orange-400">{summary.unsupported} unsupported/decoder</span>
             <span className="text-red-600 dark:text-red-400">{summary.failed} failed</span>
+            {vaultSyncNote && (
+              <span className="text-blue-700 dark:text-blue-400 font-normal">
+                · {vaultSyncNote}
+              </span>
+            )}
           </div>
+
+          {/* Quick inline unlock prompt for locked / password-gated archives */}
+          {summary.items.some((it) => it.status === 'needs_decoder') && lastBatchFiles && (
+            <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-700 bg-amber-50/80 dark:bg-amber-950/40 space-y-2">
+              <div className="flex items-center gap-2 font-semibold text-amber-900 dark:text-amber-200">
+                <Lock className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                <span>Archive is password-protected or requires password verification</span>
+              </div>
+              <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                Enter password to unlock and extract all files inside. Passwords are used in memory only and never saved or transmitted.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="password"
+                  value={retryPassword}
+                  onChange={(e) => setRetryPassword(e.target.value)}
+                  placeholder="Enter archive password"
+                  autoComplete="off"
+                  className="flex-1 min-w-[180px] px-3 py-1.5 rounded-md border border-amber-300 dark:border-amber-700 bg-white dark:bg-[#131722]"
+                />
+                <button
+                  type="button"
+                  disabled={busy || !retryPassword}
+                  onClick={() => {
+                    const files = lastBatchFiles;
+                    const pw = retryPassword;
+                    setRetryPassword('');
+                    void runBatch(files, pw);
+                  }}
+                  className="px-3 py-1.5 rounded-md bg-amber-600 hover:bg-amber-700 text-white font-semibold disabled:opacity-50"
+                >
+                  Unlock &amp; Extract
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="max-h-56 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
             {summary.items.slice(0, 80).map((it, idx) => (
               <div key={idx} className="py-1.5 flex flex-col gap-0.5">

@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronUp,
   Clock,
+  Clipboard,
   ExternalLink,
+  FileText,
   Link2,
   Loader2,
   Lock,
@@ -13,7 +16,7 @@ import {
   Server,
   Trash2,
 } from 'lucide-react';
-import type { InvestigationCase, SourceCategory, SourceDoc } from '../types/investigation.ts';
+import type { InvestigationCase, SourceCategory, SourceDoc, TabKey } from '../types/investigation.ts';
 import {
   fetchAllowlistedAdapterApi,
   getRuntimeMode,
@@ -22,6 +25,7 @@ import {
   type ProxyAdapterResultItem,
 } from '../lib/api.ts';
 import { FolderImportPanel } from './FolderImportPanel.tsx';
+import { StagingAndCluesPanel } from './StagingAndCluesPanel.tsx';
 
 interface SourcesTabProps {
   activeCase: InvestigationCase;
@@ -30,6 +34,7 @@ interface SourcesTabProps {
   isExtractingBatch: boolean;
   onRunAutomatedIngestion: (query: string, adapters: string[]) => Promise<void>;
   onIngestUrl: (url: string, title?: string, provider?: string) => Promise<void>;
+  onArchiveDocSnapshot?: (docId: string) => Promise<void>;
   onAddManualDoc: (doc: {
     title: string;
     url: string;
@@ -43,6 +48,8 @@ interface SourcesTabProps {
   onDeleteDoc: (docId: string) => void;
   onToggleSchedule: (enabled: boolean, intervalMinutes: number) => void;
   onImportFolderDocs?: (docs: SourceDoc[], summaryNote: string) => void;
+  onUpdateCase?: (updater: (c: InvestigationCase) => InvestigationCase) => void;
+  onNavigate?: (tab: TabKey, opts?: any) => void;
 }
 
 const CATEGORY_LABELS: Record<SourceCategory | 'all', string> = {
@@ -63,12 +70,15 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
   isExtractingBatch,
   onRunAutomatedIngestion,
   onIngestUrl,
+  onArchiveDocSnapshot,
   onAddManualDoc,
   onExtractDoc,
   onExtractAllPending,
   onDeleteDoc,
   onToggleSchedule,
   onImportFolderDocs,
+  onUpdateCase,
+  onNavigate,
 }) => {
   const [searchQuery, setSearchQuery] = useState(activeCase.question);
   const [urlInput, setUrlInput] = useState('');
@@ -93,43 +103,129 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
   const [proxyBusyAdapter, setProxyBusyAdapter] = useState<ProxyAdapterId | null>(null);
   const [proxyError, setProxyError] = useState<string | null>(null);
   const [proxyResults, setProxyResults] = useState<ProxyAdapterResultItem[]>([]);
+  const [proxySectionMinimized, setProxySectionMinimized] = useState(false);
+  const [expandedProxyAdapters, setExpandedProxyAdapters] = useState<Record<string, boolean>>({});
+  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [presetsOpen, setPresetsOpen] = useState(false);
+  const [expandedPresets, setExpandedPresets] = useState<Record<string, boolean>>({});
+  const [archivingDocId, setArchivingDocId] = useState<string | null>(null);
 
   useEffect(() => {
     setRuntimeMode(getRuntimeMode());
     return subscribeRuntimeMode(setRuntimeMode);
   }, []);
 
+  const SOURCE_QUERY_PRESETS = [
+    {
+      id: 'arxiv_cs_cl',
+      name: 'arXiv (Claim Verification & NLP)',
+      field: 'arXiv · cs.CL / econ.GN',
+      exactPrompt:
+        'cat:cs.CL AND ("claim verification" AND ("evidence retrieval" OR contradiction))',
+      adapters: ['academic'],
+      buildUrl: (q: string) =>
+        `https://arxiv.org/search/?query=${encodeURIComponent(q)}&searchtype=all`,
+    },
+    {
+      id: 'openalex_policy',
+      name: 'OpenAlex (Peer-Reviewed Catalog)',
+      field: 'OpenAlex Works · Policy, Economics & Governance',
+      exactPrompt: 'public procurement conflict of interest beneficial ownership',
+      adapters: ['academic'],
+      buildUrl: (q: string) =>
+        `https://openalex.org/works?filter=default.search:${encodeURIComponent(q)}`,
+    },
+    {
+      id: 'crossref_doi',
+      name: 'Crossref (DOI & Journal Records)',
+      field: 'Crossref Metadata · Published Journals & Retractions',
+      exactPrompt: 'financial disclosure lobbying corporate influence',
+      adapters: ['academic'],
+      buildUrl: (q: string) =>
+        `https://search.crossref.org/?from_ui=yes&q=${encodeURIComponent(q)}`,
+    },
+    {
+      id: 'wikipedia_bg',
+      name: 'Wikipedia (Baseline Entities)',
+      field: 'Wikipedia Reference · Named Entities & Chronology',
+      exactPrompt: 'beneficial ownership registry procurement audit',
+      adapters: ['academic'],
+      buildUrl: (q: string) =>
+        `https://en.wikipedia.org/w/index.php?search=${encodeURIComponent(q)}`,
+    },
+    {
+      id: 'wires_gdelt',
+      name: 'Impartial Wires & GDELT News',
+      field: 'BBC · NPR · UN News · DW · GDELT Global Index',
+      exactPrompt: 'parliamentary committee inquiry contract award disclosure',
+      adapters: ['impartial_news'],
+      buildUrl: (q: string) =>
+        `https://api.gdeltproject.org/api/v2/doc/doc?query=${encodeURIComponent(q)}&mode=ArtList&maxrecords=10&format=html`,
+    },
+    {
+      id: 'primary_fec_lda_fara',
+      name: 'Keyless Public Records (FEC · LDA · FARA)',
+      field: 'Federal Register · FEC Schedule A · Senate LDA · DOJ FARA',
+      exactPrompt: 'Acme Corp',
+      adapters: ['primary_records'],
+      buildUrl: (q: string) =>
+        `https://lda.senate.gov/filings/public/filing/search/?registrant_name=${encodeURIComponent(q)}`,
+    },
+  ];
+
   const PROXY_ADAPTERS: Array<{
     id: ProxyAdapterId;
     label: string;
     host: string;
+    fieldLabel: string;
+    exactPrompt: string;
+    siteUrl: string;
+    buildSearchUrl: (q: string) => string;
     description: string;
   }> = [
     {
       id: 'sec_edgar',
       label: 'SEC EDGAR',
       host: 'efts.sec.gov / www.sec.gov',
-      description: 'US corporate filings (10-K, 10-Q, 8-K, DEF 14A).',
+      fieldLabel: 'Corporate & Financial Disclosures (10-K, 10-Q, 8-K, DEF 14A)',
+      exactPrompt: '"related party transaction" "beneficial owner" "10-K"',
+      siteUrl: 'https://www.sec.gov/edgar/searchedgar/companysearch',
+      buildSearchUrl: (q: string) =>
+        `https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(q)}`,
+      description: 'US corporate filings, proxy statements, and beneficial ownership disclosures.',
     },
     {
       id: 'courtlistener',
       label: 'CourtListener',
       host: 'www.courtlistener.com',
-      description: 'US federal and state court opinions and dockets.',
+      fieldLabel: 'Case Law · Federal & State Court Dockets',
+      exactPrompt: '"breach of fiduciary duty" OR "conflict of interest" procurement',
+      siteUrl: 'https://www.courtlistener.com/',
+      buildSearchUrl: (q: string) =>
+        `https://www.courtlistener.com/?q=${encodeURIComponent(q)}`,
+      description: 'US federal and state court opinions, filings, and dockets.',
     },
     {
       id: 'opencorporates',
       label: 'OpenCorporates',
       host: 'api.opencorporates.com',
-      description: 'Global corporate registry search across jurisdictions.',
+      fieldLabel: 'Global Corporate Registry · Officers & Directorships',
+      exactPrompt: 'Holdings Limited director beneficial ownership',
+      siteUrl: 'https://opencorporates.com/',
+      buildSearchUrl: (q: string) =>
+        `https://opencorporates.com/companies?q=${encodeURIComponent(q)}`,
+      description: 'Global corporate registry search for companies and officers across jurisdictions.',
     },
   ];
 
-  const handleRunProxyAdapter = async (adapter: ProxyAdapterId) => {
-    const q = proxyQuery.trim() || searchQuery.trim();
+  const handleRunProxyAdapter = async (adapter: ProxyAdapterId, overrideQuery?: string) => {
+    const q = (overrideQuery ?? (proxyQuery.trim() || searchQuery.trim())).trim();
     if (!q) {
-      setProxyError('Enter a search query first.');
+      setProxyError('Enter a search query first or click "Load & Query" inside an expanded card.');
       return;
+    }
+    if (overrideQuery !== undefined) {
+      setProxyQuery(q);
     }
     setProxyBusyAdapter(adapter);
     setProxyError(null);
@@ -219,7 +315,26 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
               Search news wires, academic indices &amp; public records, or paste a URL/excerpt.
             </p>
           </div>
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex flex-wrap items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowManualForm((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-blue-700 text-white rounded-md hover:bg-blue-800 whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              {showManualForm ? 'Hide Form' : 'Add Source'}
+            </button>
+            {onNavigate && (
+              <button
+                type="button"
+                onClick={() => onNavigate('scav_3d', { mode3d: 'corpus' })}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-600 hover:text-white transition-colors whitespace-nowrap"
+                title="Open full interactive 3D document pillars with OrbitControls"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>3D Knowledge Pillars →</span>
+              </button>
+            )}
             <label className="inline-flex items-center gap-2 text-xs text-stone-600 dark:text-zinc-300 cursor-pointer">
               <input
                 type="checkbox"
@@ -243,18 +358,18 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
         </div>
 
         {/* Multi-Database Query Bar */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
-          <div className="lg:col-span-6">
+        <div data-tutor="sources-search" className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+          <div className="lg:col-span-6 min-w-0">
             <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400 mb-1.5">
               Autonomous Database & News Query
             </label>
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Enter topic, person, institution, or legislation..."
-                className="flex-1 px-3 py-2 text-sm bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
+                className="flex-1 min-w-0 w-full px-3 py-2 text-sm bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
               />
               <button
                 disabled={isIngesting || !searchQuery.trim()}
@@ -265,7 +380,7 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
                     'primary_records',
                   ])
                 }
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-blue-700 text-white rounded-md hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold bg-blue-700 text-white rounded-md hover:bg-blue-800 disabled:opacity-50 whitespace-nowrap min-h-[40px]"
               >
                 {isIngesting ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -278,22 +393,22 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
           </div>
 
           {/* Direct URL Fetch */}
-          <div className="lg:col-span-6">
+          <div className="lg:col-span-6 min-w-0">
             <label className="block text-xs font-medium text-stone-600 dark:text-zinc-400 mb-1.5">
               Ingest Specific Article or Filing URL
             </label>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap sm:flex-nowrap gap-2">
               <input
                 type="url"
                 value={urlInput}
                 onChange={(e) => setUrlInput(e.target.value)}
                 placeholder="https://..."
-                className="flex-1 px-3 py-2 text-sm bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
+                className="w-full sm:flex-1 min-w-0 px-3 py-2 text-sm bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
               />
               <button
                 disabled={isFetchingUrl || !urlInput.trim()}
                 onClick={handleIngestUrl}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900 rounded-md hover:bg-stone-800 dark:hover:bg-zinc-200 disabled:opacity-50 whitespace-nowrap"
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-medium bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900 rounded-md hover:bg-stone-800 dark:hover:bg-zinc-200 disabled:opacity-50 whitespace-nowrap min-h-[40px]"
               >
                 {isFetchingUrl ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -304,16 +419,155 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
               </button>
               <button
                 onClick={() => setShowManualForm((v) => !v)}
-                className="inline-flex items-center gap-1 px-3 py-2 text-xs font-medium border border-stone-300 dark:border-zinc-700 rounded-md hover:bg-stone-50 dark:hover:bg-zinc-800 whitespace-nowrap"
+                className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1 px-3 py-2 text-xs font-medium border border-stone-300 dark:border-zinc-700 rounded-md hover:bg-stone-50 dark:hover:bg-zinc-800 whitespace-nowrap min-h-[40px]"
               >
                 <Plus className="w-3.5 h-3.5" />
-                Manual
+                Add Manually
               </button>
             </div>
             {urlError && (
               <p className="mt-1.5 text-xs text-red-700 dark:text-red-400">{urlError}</p>
             )}
           </div>
+        </div>
+
+        {/* Field & Exact Prompt Presets (Expand / Minimize) */}
+        <div className="pt-2 border-t border-stone-200 dark:border-zinc-800 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setPresetsOpen((v) => !v)}
+              aria-expanded={presetsOpen}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-stone-800 dark:text-zinc-200 hover:text-blue-700 dark:hover:text-blue-400 min-h-[36px]"
+            >
+              {presetsOpen ? (
+                <ChevronUp className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronDown className="w-3.5 h-3.5" />
+              )}
+              Field &amp; Exact Prompt Presets (arXiv, OpenAlex, Crossref, Wikipedia, Wires &amp; Records)
+            </button>
+            {presetsOpen && (
+              <button
+                type="button"
+                onClick={() => {
+                  const allOpen = SOURCE_QUERY_PRESETS.every((p) => expandedPresets[p.id]);
+                  if (allOpen) {
+                    setExpandedPresets({});
+                  } else {
+                    const next: Record<string, boolean> = {};
+                    SOURCE_QUERY_PRESETS.forEach((p) => {
+                      next[p.id] = true;
+                    });
+                    setExpandedPresets(next);
+                  }
+                }}
+                className="px-2.5 py-1 text-[11px] font-medium rounded border border-stone-300 dark:border-zinc-700 text-stone-700 dark:text-zinc-200 hover:border-blue-600"
+              >
+                {SOURCE_QUERY_PRESETS.every((p) => expandedPresets[p.id])
+                  ? 'Minimize all'
+                  : 'Expand all'}
+              </button>
+            )}
+          </div>
+
+          {presetsOpen && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {SOURCE_QUERY_PRESETS.map((preset) => {
+                const isOpen = Boolean(expandedPresets[preset.id]);
+                const copyId = `preset_${preset.id}`;
+                const activeUrl = preset.buildUrl(preset.exactPrompt);
+                return (
+                  <div
+                    key={preset.id}
+                    className="rounded-md border border-stone-200 dark:border-zinc-800 bg-stone-50/70 dark:bg-zinc-950/60 overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedPresets((prev) => ({ ...prev, [preset.id]: !prev[preset.id] }))
+                      }
+                      aria-expanded={isOpen}
+                      className="w-full p-2.5 text-left flex items-center justify-between gap-2 hover:bg-stone-100 dark:hover:bg-zinc-900 transition-colors min-h-[42px]"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-stone-900 dark:text-zinc-100 truncate">
+                          {preset.name}
+                        </div>
+                        <div className="text-[11px] text-blue-700 dark:text-blue-400 truncate">
+                          {preset.field}
+                        </div>
+                      </div>
+                      <span className="inline-flex items-center gap-0.5 text-[11px] text-stone-500 dark:text-zinc-400 shrink-0">
+                        {isOpen ? 'Minimize' : 'Expand'}
+                        {isOpen ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </span>
+                    </button>
+
+                    {isOpen && (
+                      <div className="px-2.5 pb-2.5 pt-2 border-t border-stone-200 dark:border-zinc-800 space-y-2 text-xs">
+                        <div className="text-stone-700 dark:text-zinc-300">
+                          <span className="font-semibold">Field:</span> {preset.field}
+                        </div>
+                        <div className="p-2 rounded border border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 font-mono-tabular text-[11px] text-stone-800 dark:text-zinc-200 break-words select-all">
+                          {preset.exactPrompt}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(preset.exactPrompt).catch(() => {});
+                              setCopiedKey(copyId);
+                              window.setTimeout(() => setCopiedKey(null), 1800);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:border-blue-600"
+                          >
+                            {copiedKey === copyId ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-600" /> Copied
+                              </>
+                            ) : (
+                              <>
+                                <Clipboard className="w-3 h-3" /> Copy prompt
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isIngesting}
+                            onClick={() => {
+                              setSearchQuery(preset.exactPrompt);
+                              void onRunAutomatedIngestion(preset.exactPrompt, preset.adapters);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
+                          >
+                            {isIngesting ? (
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                            ) : (
+                              <Search className="w-3 h-3" />
+                            )}
+                            Load &amp; Ingest
+                          </button>
+                          <a
+                            href={activeUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:border-blue-600"
+                          >
+                            Open official search <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         {/* Manual Document Entry */}
@@ -398,19 +652,26 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
             <div className="text-xs font-medium text-stone-600 dark:text-zinc-400 mb-2">
               Recent Ingestion Runs
             </div>
-            <div className="space-y-1.5">
+            <div className="space-y-2">
               {activeCase.searches.slice(0, 4).map((s) => (
                 <div
                   key={s.id}
-                  className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600 dark:text-zinc-300"
+                  className="text-xs text-stone-600 dark:text-zinc-300 space-y-1"
                 >
-                  <span>
-                    Query "{s.q}" · {s.adapters.join(', ')}
-                  </span>
-                  <span className="font-mono-tabular text-stone-500 dark:text-zinc-400">
-                    {s.dedupedCount} stored ({s.count} fetched) ·{' '}
-                    {new Date(s.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                  </span>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span>
+                      Query "{s.q}" · {s.adapters.join(', ')}
+                    </span>
+                    <span className="font-mono-tabular text-stone-500 dark:text-zinc-400">
+                      {s.dedupedCount} stored ({s.count} fetched) ·{' '}
+                      {new Date(s.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  </div>
+                  {s.errors && s.errors.length > 0 && (
+                    <div className="text-[11px] text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/60 rounded px-2.5 py-1">
+                      Notice: {s.errors.join(' · ')}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -424,104 +685,248 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
           <div>
             <h3 className="text-sm font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-2">
               <Server className="w-4 h-4 text-blue-700 dark:text-blue-400" />
-              Primary Record Adapters (Allowlisted Proxy)
+              Primary Record Adapters (SEC EDGAR · CourtListener · OpenCorporates)
             </h3>
             <p className="text-xs text-stone-500 dark:text-zinc-400 mt-0.5">
-              Same-origin Express proxy restricted strictly to SEC EDGAR, CourtListener, and OpenCorporates. API keys remain server-side; arbitrary <code>?url=</code> relays are refused.
+              Expand any registry card to copy its field prompt, open a pre-filled official search, or run an automated query.
             </p>
           </div>
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded border ${
-              runtimeMode === 'server'
-                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
-                : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
-            }`}
-          >
-            {runtimeMode === 'server' ? 'Full Mode · Proxy Active' : 'Standalone Mode · Server Required'}
-          </span>
-        </div>
-
-        {runtimeMode === 'standalone' && (
-          <div className="p-3 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200 space-y-1">
-            <div className="font-semibold flex items-center gap-1.5">
-              <Lock className="w-3.5 h-3.5" />
-              These 3 adapters are Server mode only
-            </div>
-            <p>
-              Browser CORS restrictions prevent direct requests to SEC EDGAR, CourtListener, and OpenCorporates when opened offline as a static HTML file. No third-party CORS proxies or client-side API keys are used. To enable Full mode with these adapters active, run <code className="px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 font-mono">npm start</code> and open the served URL. The rest of the app (manual archive, Wikipedia/OpenAlex/Crossref, NLP, ADRE, Globe) remains fully usable in Standalone mode.
-            </p>
-          </div>
-        )}
-
-        <div className="flex flex-col sm:flex-row gap-2">
-          <input
-            type="text"
-            value={proxyQuery}
-            onChange={(e) => setProxyQuery(e.target.value)}
-            disabled={runtimeMode === 'standalone'}
-            placeholder={
-              runtimeMode === 'standalone'
-                ? 'Start the Express proxy (npm start) to query SEC EDGAR, CourtListener & OpenCorporates'
-                : 'Entity, company name, or case citation...'
-            }
-            className="flex-1 px-3 py-2 text-xs bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md disabled:opacity-60"
-          />
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {PROXY_ADAPTERS.map((ad) => {
-            const isStandalone = runtimeMode === 'standalone';
-            const isBusy = proxyBusyAdapter === ad.id;
-            return (
-              <div
-                key={ad.id}
-                className={`p-3 rounded-md border flex flex-col justify-between gap-2 ${
-                  isStandalone
-                    ? 'bg-stone-50/70 dark:bg-zinc-950/50 border-stone-200 dark:border-zinc-800 opacity-85'
-                    : 'bg-white dark:bg-zinc-950 border-stone-200 dark:border-zinc-700'
-                }`}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-semibold rounded border ${
+                runtimeMode === 'server'
+                  ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300'
+                  : 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300'
+              }`}
+            >
+              {runtimeMode === 'server' ? 'Full Mode · Proxy Active' : 'Standalone · Direct Site Search'}
+            </span>
+            {!proxySectionMinimized && (
+              <button
+                type="button"
+                onClick={() => {
+                  const allOpen = PROXY_ADAPTERS.every((a) => expandedProxyAdapters[a.id]);
+                  if (allOpen) {
+                    setExpandedProxyAdapters({});
+                  } else {
+                    const next: Record<string, boolean> = {};
+                    PROXY_ADAPTERS.forEach((a) => {
+                      next[a.id] = true;
+                    });
+                    setExpandedProxyAdapters(next);
+                  }
+                }}
+                className="px-2.5 py-1.5 text-xs font-medium rounded border border-stone-300 dark:border-zinc-700 hover:border-blue-600"
               >
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-semibold text-stone-900 dark:text-zinc-100">
-                      {ad.label}
-                    </span>
-                    {isStandalone ? (
-                      <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-300 whitespace-nowrap">
-                        Server mode only
-                      </span>
+                {PROXY_ADAPTERS.every((a) => expandedProxyAdapters[a.id])
+                  ? 'Minimize all'
+                  : 'Expand all'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setProxySectionMinimized((v) => !v)}
+              aria-expanded={!proxySectionMinimized}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium rounded border border-stone-300 dark:border-zinc-700 hover:border-blue-600"
+            >
+              {proxySectionMinimized ? (
+                <>
+                  Expand <ChevronDown className="w-3.5 h-3.5" />
+                </>
+              ) : (
+                <>
+                  Minimize <ChevronUp className="w-3.5 h-3.5" />
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {!proxySectionMinimized && (
+          <>
+            {runtimeMode === 'standalone' && (
+              <div className="p-3 rounded-md border border-amber-200 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200 space-y-2">
+                <div className="font-semibold flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5" />
+                  Automated background look-ups for these 3 need Server mode; direct official searches below work immediately
+                </div>
+                <p>
+                  Type any query below or expand a registry card to load its exact prompt—every card below opens a real pre-filled search on SEC EDGAR, CourtListener, or OpenCorporates, or runs keyless free database search right now.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isIngesting}
+                    onClick={() => {
+                      const fallbackQuery =
+                        proxyQuery.trim() ||
+                        searchQuery.trim() ||
+                        activeCase.question?.trim() ||
+                        activeCase.title?.trim() ||
+                        'public procurement';
+                      setSearchQuery(fallbackQuery);
+                      void onRunAutomatedIngestion(fallbackQuery, [
+                        'impartial_news',
+                        'academic',
+                        'primary_records',
+                      ]);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md bg-amber-800 hover:bg-amber-900 text-white disabled:opacity-50"
+                  >
+                    {isIngesting ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
                     ) : (
-                      <span className="text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
-                        Proxied
+                      <Search className="w-3.5 h-3.5" />
+                    )}
+                    Search Keyless Databases &amp; Registries
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row gap-2">
+              <input
+                type="text"
+                value={proxyQuery}
+                onChange={(e) => setProxyQuery(e.target.value)}
+                placeholder="Company name, person, ticker, or court case query (used for Open official search & server query)..."
+                className="flex-1 px-3 py-2 text-xs bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-700"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {PROXY_ADAPTERS.map((ad) => {
+                const isStandalone = runtimeMode === 'standalone';
+                const isBusy = proxyBusyAdapter === ad.id;
+                const isOpen = Boolean(expandedProxyAdapters[ad.id]);
+                const copyId = `proxy_${ad.id}`;
+                const activeQuery = proxyQuery.trim() || ad.exactPrompt;
+                const prefilledUrl = ad.buildSearchUrl(activeQuery);
+
+                return (
+                  <div
+                    key={ad.id}
+                    className="rounded-md border border-stone-200 dark:border-zinc-700 bg-white dark:bg-zinc-950 overflow-hidden flex flex-col"
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedProxyAdapters((prev) => ({ ...prev, [ad.id]: !prev[ad.id] }))
+                      }
+                      aria-expanded={isOpen}
+                      className="w-full p-3 text-left flex items-start justify-between gap-2 hover:bg-stone-50 dark:hover:bg-zinc-900/70 transition-colors min-h-[44px]"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-xs font-semibold text-stone-900 dark:text-zinc-100">
+                            {ad.label}
+                          </span>
+                          <span
+                            className={`text-[10px] font-medium px-1.5 py-0.5 rounded ${
+                              isStandalone
+                                ? 'bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300'
+                                : 'bg-emerald-100 dark:bg-emerald-900/40 text-emerald-800 dark:text-emerald-300'
+                            }`}
+                          >
+                            {isStandalone ? 'Direct search ready' : 'Proxy active'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-blue-700 dark:text-blue-400 truncate">
+                          {ad.fieldLabel}
+                        </div>
+                      </div>
+                      <span className="inline-flex items-center gap-0.5 text-[11px] text-stone-500 dark:text-zinc-400 shrink-0 mt-0.5">
+                        {isOpen ? 'Minimize' : 'Expand'}
+                        {isOpen ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
                       </span>
+                    </button>
+
+                    {isOpen && (
+                      <div className="px-3 pb-3 pt-2 border-t border-stone-200 dark:border-zinc-800 space-y-2.5 text-xs">
+                        <p className="text-[11px] text-stone-600 dark:text-zinc-300">
+                          {ad.description}
+                        </p>
+                        <div className="text-[10px] font-mono text-stone-500 dark:text-zinc-400">
+                          Host: {ad.host}
+                        </div>
+                        <div className="text-[11px] text-stone-700 dark:text-zinc-300">
+                          <span className="font-semibold">Field:</span> {ad.fieldLabel}
+                        </div>
+                        <div className="space-y-1">
+                          <div className="text-[10px] font-semibold uppercase tracking-wide text-stone-500 dark:text-zinc-400">
+                            Exact Prompt
+                          </div>
+                          <div className="p-2 rounded border border-stone-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-900 font-mono-tabular text-[11px] text-stone-800 dark:text-zinc-200 break-words select-all">
+                            {ad.exactPrompt}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              navigator.clipboard?.writeText(ad.exactPrompt).catch(() => {});
+                              setCopiedKey(copyId);
+                              window.setTimeout(() => setCopiedKey(null), 1800);
+                            }}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded border border-stone-300 dark:border-zinc-700 hover:border-blue-600"
+                          >
+                            {copiedKey === copyId ? (
+                              <>
+                                <Check className="w-3 h-3 text-emerald-600" /> Copied
+                              </>
+                            ) : (
+                              <>
+                                <Clipboard className="w-3 h-3" /> Copy prompt
+                              </>
+                            )}
+                          </button>
+
+                          {isStandalone ? (
+                            <button
+                              type="button"
+                              onClick={() => setProxyQuery(ad.exactPrompt)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium rounded border border-stone-300 dark:border-zinc-700 hover:border-blue-600"
+                            >
+                              Load into search box
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleRunProxyAdapter(ad.id, activeQuery)}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] font-semibold rounded bg-blue-700 text-white hover:bg-blue-800 disabled:opacity-50"
+                            >
+                              {isBusy ? (
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                              ) : (
+                                <Search className="w-3 h-3" />
+                              )}
+                              Load &amp; Query
+                            </button>
+                          )}
+
+                          <a
+                            href={prefilledUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold rounded border border-blue-300 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/40 text-blue-800 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-colors"
+                          >
+                            <ExternalLink className="w-3 h-3" />
+                            Open official search
+                          </a>
+                        </div>
+                      </div>
                     )}
                   </div>
-                  <div className="text-[11px] text-stone-500 dark:text-zinc-400">
-                    {ad.description}
-                  </div>
-                  <div className="text-[10px] font-mono text-stone-400 dark:text-zinc-500">
-                    Host: {ad.host}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  disabled={isStandalone || isBusy}
-                  onClick={() => void handleRunProxyAdapter(ad.id)}
-                  className="inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded border border-stone-300 dark:border-zinc-700 bg-stone-100 dark:bg-zinc-800 hover:bg-blue-700 hover:text-white hover:border-blue-700 disabled:opacity-50 disabled:hover:bg-stone-100 disabled:hover:text-inherit transition-colors"
-                >
-                  {isBusy ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : isStandalone ? (
-                    <Lock className="w-3 h-3" />
-                  ) : (
-                    <Search className="w-3 h-3" />
-                  )}
-                  {isStandalone ? 'Unavailable in Standalone' : `Query ${ad.label}`}
-                </button>
-              </div>
-            );
-          })}
-        </div>
+                );
+              })}
+            </div>
+          </>
+        )}
 
         {proxyError && (
           <p className="text-xs text-red-700 dark:text-red-400">{proxyError}</p>
@@ -583,7 +988,7 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
       </section>
 
       {/* Filter Toolbar & Corpus List */}
-      <section className="bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg">
+      <section data-tutor="sources-list" className="bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg">
         <div className="p-4 border-b border-stone-200 dark:border-zinc-800 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-1 p-1 bg-stone-100 dark:bg-zinc-950 rounded-md">
             {(
@@ -610,13 +1015,13 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
             <input
               type="search"
               value={textFilter}
               onChange={(e) => setTextFilter(e.target.value)}
               placeholder="Filter corpus text..."
-              className="px-3 py-1.5 text-xs bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md w-48"
+              className="px-3 py-1.5 text-xs bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md flex-1 min-w-0 sm:flex-none sm:w-48"
             />
             {unextractedCount > 0 && (
               <button
@@ -661,6 +1066,20 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
                         <span>{CATEGORY_LABELS[doc.category] || doc.category}</span>
                         <span aria-hidden="true">·</span>
                         <span className="capitalize">{doc.ret} text</span>
+                        {typeof doc.pageCount === 'number' && doc.pageCount > 0 && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono-tabular">{doc.pageCount} pages</span>
+                          </>
+                        )}
+                        {doc.fullTextStoredId && (
+                          <>
+                            <span aria-hidden="true">·</span>
+                            <span className="font-mono-tabular">
+                              Vault {(doc.fullTextCharCount || doc.text.length).toLocaleString()} chars
+                            </span>
+                          </>
+                        )}
                         {doc.date && (
                           <>
                             <span aria-hidden="true">·</span>
@@ -705,6 +1124,14 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
                             <span className="text-blue-700 dark:text-blue-400 font-medium">
                               Tone: {doc.toneProfile.tone.replace('_', ' ')}
                             </span>
+                            {doc.toneProfile.certaintyLevel === 'speculative' && (
+                              <>
+                                <span aria-hidden="true">·</span>
+                                <span className="px-1.5 py-0.5 rounded border border-amber-400/50 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 font-semibold text-[10px] uppercase">
+                                  Speculation
+                                </span>
+                              </>
+                            )}
                             {doc.toneProfile.nlpMetrics && (
                               <>
                                 <span aria-hidden="true">·</span>
@@ -718,12 +1145,12 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
                         )}
                       </div>
 
-                      <h3 className="text-base font-semibold text-stone-900 dark:text-zinc-100 leading-snug">
+                      <h3 className="text-base font-semibold text-stone-900 dark:text-zinc-100 leading-snug break-words">
                         {doc.title}
                       </h3>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
                       {doc.url && (
                         <a
                           href={doc.url}
@@ -734,6 +1161,39 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
                           <ExternalLink className="w-3 h-3" />
                           Source
                         </a>
+                      )}
+                      {doc.archivedSnapshotUrl ? (
+                        <a
+                          href={doc.archivedSnapshotUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={doc.archivedAt ? `Wayback snapshot captured ${doc.archivedAt}` : 'Wayback Machine archived snapshot'}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 rounded-md hover:bg-emerald-50 dark:hover:bg-emerald-950/30 whitespace-nowrap"
+                        >
+                          <ExternalLink className="w-3 h-3" />
+                          Snapshot
+                        </a>
+                      ) : (
+                        onArchiveDocSnapshot &&
+                        /^https?:\/\//i.test(doc.url || '') && (
+                          <button
+                            type="button"
+                            disabled={archivingDocId === doc.id}
+                            onClick={async () => {
+                              setArchivingDocId(doc.id);
+                              try {
+                                await onArchiveDocSnapshot(doc.id);
+                              } finally {
+                                setArchivingDocId(null);
+                              }
+                            }}
+                            title="Capture immutable Wayback Machine snapshot URL"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border border-stone-300 dark:border-zinc-700 rounded-md hover:bg-stone-50 dark:hover:bg-zinc-800 disabled:opacity-50 whitespace-nowrap"
+                          >
+                            {archivingDocId === doc.id && <Loader2 className="w-3 h-3 animate-spin" />}
+                            Freeze Snapshot
+                          </button>
+                        )
                       )}
                       <button
                         disabled={isRunning}
@@ -746,7 +1206,7 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
                       <button
                         onClick={() => setExpandedDocId(isExpanded ? null : doc.id)}
                         aria-label="Toggle full text"
-                        className="p-1.5 border border-stone-300 dark:border-zinc-700 rounded-md hover:bg-stone-50 dark:hover:bg-zinc-800"
+                        className="p-1.5 border border-stone-300 dark:border-zinc-700 rounded-md hover:bg-stone-50 dark:hover:bg-zinc-800 min-w-[36px] min-h-[36px] flex items-center justify-center"
                       >
                         {isExpanded ? (
                           <ChevronUp className="w-3.5 h-3.5" />
@@ -757,14 +1217,14 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
                       <button
                         onClick={() => onDeleteDoc(doc.id)}
                         aria-label="Remove document"
-                        className="p-1.5 text-stone-400 hover:text-red-700 dark:hover:text-red-400"
+                        className="p-1.5 text-stone-400 hover:text-red-700 dark:hover:text-red-400 min-w-[36px] min-h-[36px] flex items-center justify-center"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   </div>
 
-                  <p className="text-sm text-stone-600 dark:text-zinc-300 leading-relaxed">
+                  <p className="text-sm text-stone-600 dark:text-zinc-300 leading-relaxed break-words">
                     {isExpanded ? doc.text : `${doc.text.slice(0, 320)}${doc.text.length > 320 ? '…' : ''}`}
                   </p>
 
@@ -823,6 +1283,14 @@ export const SourcesTab: React.FC<SourcesTabProps> = ({
           </div>
         )}
       </section>
+
+      {onUpdateCase && (
+        <StagingAndCluesPanel
+          activeCase={activeCase}
+          onUpdateCase={onUpdateCase}
+          initialSubView="clues"
+        />
+      )}
     </div>
   );
 };

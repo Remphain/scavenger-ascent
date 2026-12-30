@@ -460,7 +460,7 @@ export const QuickFindModal: React.FC<QuickFindModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-16 sm:pt-20 px-3 sm:px-4 bg-black/55 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-6 sm:pt-20 px-2.5 sm:px-4 bg-black/55 backdrop-blur-xs"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -469,7 +469,7 @@ export const QuickFindModal: React.FC<QuickFindModalProps> = ({
       <div
         onClick={(e) => e.stopPropagation()}
         onKeyDown={handleKeyDown}
-        className="w-full max-w-2xl bg-white dark:bg-[#1E222D] border border-[#E2E8F0] dark:border-[#2A2E39] rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[80vh]"
+        className="w-full max-w-2xl bg-white dark:bg-[#1E222D] border border-[#E2E8F0] dark:border-[#2A2E39] rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[82dvh]"
       >
         <div className="p-3 border-b border-[#E2E8F0] dark:border-[#2A2E39] flex items-center gap-2.5">
           <Search className="w-4 h-4 text-[#2962FF] shrink-0" />

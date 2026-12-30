@@ -231,8 +231,11 @@ export const InterfaceCrestCanvas: React.FC<InterfaceCrestCanvasProps> = ({
           window.dispatchEvent(new CustomEvent('scav-replay-entrance'));
         }
       }}
-      title={`${motif} — Click to replay star crest dispersion (Shift+Click to replay full screen star entrance)`}
-      aria-label={`${motif} (${ch}) disintegrating feather crest`}
+      onDoubleClick={() => {
+        window.dispatchEvent(new CustomEvent('scav-replay-entrance'));
+      }}
+      title={`${motif} — Click to replay crest · Double-click to replay startup screen`}
+      aria-label={`${motif} (${ch}) crest`}
       className="relative shrink-0 rounded-lg bg-[#0F172A] dark:bg-[#131722] border border-[#1E293B] dark:border-[#2A2E39] p-0.5 hover:border-[#2962FF] transition-colors cursor-pointer flex items-center justify-center overflow-hidden"
       style={{ width: size + 6, height: size + 6 }}
     >

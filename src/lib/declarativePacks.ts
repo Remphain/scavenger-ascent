@@ -142,7 +142,17 @@ export interface DiagnosisReport {
 }
 
 export const PACK_STORAGE_KEY = 'scavenger_declarative_packs_v1';
+export const PACK_SNAPSHOT_STORAGE_KEY = 'scavenger_declarative_pack_snapshots_v1';
 export const CUSTOM_SPEC_STORAGE_KEY = 'scavenger_custom_improvement_specs_v1';
+
+export interface PackSnapshot {
+  snapshotId: string;
+  createdAt: string;
+  reason: string;
+  upgradeId?: string;
+  packCount: number;
+  packs: DeclarativePack[];
+}
 
 export const DEFAULT_BASELINE_PACKS: DeclarativePack[] = [
   {
@@ -160,7 +170,7 @@ export const DEFAULT_BASELINE_PACKS: DeclarativePack[] = [
       appTitle: 'SCAVENGER Intelligence Engine',
       defaultPackageName: 'com.scavenger.intelligence',
       versionCode: 103,
-      versionName: '10.2.1',
+      versionName: '11.5.0',
       orientation: 'sensor',
       entryHtml: 'index.html',
       targetApp: {
@@ -269,7 +279,217 @@ export const DEFAULT_BASELINE_PACKS: DeclarativePack[] = [
       ],
     },
   },
+  {
+    format: 'scavenger-pack',
+    packageVersion: 1,
+    id: 'scav-squeeze-through-001',
+    name: 'SCAVENGER Squeeze Through',
+    version: '1.0.0',
+    type: 'framework',
+    enabled: true,
+    installedAt: '2026-12-29T04:14:00.000Z',
+    data: {
+      title: 'Squeeze Through',
+      category: 'Policy Influence and Private Benefit',
+      purpose:
+        'Identify how government actions presented as serving public interests can create, preserve or expand opportunities for powerful private interests, including major political donors, corporations and influential individuals.',
+      core_metaphor:
+        'A government action opens or changes a door. A private interest may recognise the opening and position itself to pass through it.',
+      operating_principle:
+        'Investigate the opening, the positioning, the relationships and the resulting benefits. Do not presume corruption, coordination, intent or causation.',
+      activation: {
+        mode: 'investigation_trigger',
+        trigger_conditions: [
+          'A government policy creates or changes an economic opportunity.',
+          'A public intervention has identifiable private beneficiaries.',
+          'A donor or influential individual has interests connected to a government decision.',
+          'A regulatory change alters market access, ownership or competition.',
+          'A public-interest justification coincides with a concentrated private benefit.',
+        ],
+        automatic_conclusion: false,
+        human_review_required: true,
+      },
+      stages: [
+        'Stage 1: Public Purpose — What public problem was identified, what benefit was promised, and what evidence supports it?',
+        'Stage 2: State Intervention — What law, regulation, appointment, contract, or policy changed, when, and with what alternatives?',
+        'Stage 3: The Opening — What new opportunity or preserved advantage was created, and who gained or lost access?',
+        'Stage 4: Private Positioning — Which actors were positioned beforehand and what documented relationships existed?',
+        'Stage 5: Influence and Access — What communications, lobbying, or submitted/adopted recommendations are documented?',
+        'Stage 6: Financial and Strategic Benefits — Who actually benefited post-implementation and can benefits be quantified from records?',
+        'Stage 7: Falsification and Counter-Evidence — Could the policy have happened anyway, and what evidence contradicts influence?',
+        'Stage 8: Final Assessment — What is documented vs. inferred, what would falsify influence, and what remains unavailable?',
+      ],
+      investigation_stages: [
+        {
+          stage: 1,
+          name: 'Public Purpose',
+          questions: [
+            'What public problem did government identify?',
+            'What public benefit was promised?',
+            'Who was supposed to benefit?',
+            'What evidence supports the stated justification?',
+          ],
+        },
+        {
+          stage: 2,
+          name: 'State Intervention',
+          questions: [
+            'What law, regulation, appointment, contract or policy changed?',
+            'Who proposed and approved the change?',
+            'When did the decision enter the government process?',
+            'What alternatives were considered?',
+          ],
+        },
+        {
+          stage: 3,
+          name: 'The Opening',
+          questions: [
+            'What new opportunity did the intervention create?',
+            'What existing advantage did it preserve?',
+            'Who gained access to markets, assets, contracts or decision-makers?',
+            'Who lost access or competitive position?',
+          ],
+        },
+        {
+          stage: 4,
+          name: 'Private Positioning',
+          questions: [
+            'Which individuals, corporations or organisations were positioned to benefit?',
+            'Were their interests established before the policy change?',
+            'Were they political donors, lobbyists, investors or contractors?',
+            'What documented relationships existed with decision-makers?',
+          ],
+        },
+        {
+          stage: 5,
+          name: 'Influence and Access',
+          questions: [
+            'Did beneficiaries or associated organisations communicate with government?',
+            'Were lobbying activities documented?',
+            'Were recommendations submitted or adopted?',
+            'Is there evidence of direct or indirect participation in policy development?',
+          ],
+        },
+        {
+          stage: 6,
+          name: 'Financial and Strategic Benefits',
+          questions: [
+            'Who actually benefited after implementation?',
+            'Was there a contract, asset transfer, market advantage or financial gain?',
+            'Can the benefit be quantified from reliable records?',
+            'Were benefits anticipated or only realised afterwards?',
+          ],
+        },
+        {
+          stage: 7,
+          name: 'Falsification and Counter-Evidence',
+          questions: [
+            "Could the policy have happened without the beneficiary's involvement?",
+            'Were there independent public-interest reasons for the decision?',
+            'Did other organisations benefit equally?',
+            'Were expected benefits ever realised?',
+            'What evidence contradicts the proposed relationship?',
+          ],
+        },
+        {
+          stage: 8,
+          name: 'Final Assessment',
+          questions: [
+            'What is established by documentary evidence?',
+            'What relationships are documented?',
+            'What remains an inference?',
+            'What evidence would establish or falsify influence?',
+            'What information remains unavailable?',
+          ],
+        },
+      ],
+      relationship_classifications: [
+        'Documented funding',
+        'Documented access',
+        'Documented lobbying',
+        'Documented policy participation',
+        'Documented financial benefit',
+        'Direct influence evidenced',
+        'Indirect influence evidenced',
+        'Interest alignment',
+        'Opportunity without proven influence',
+        'Inference',
+        'Coincidence',
+        'Speculation',
+        'Unknown',
+      ],
+      evidence_requirements: {
+        source_per_claim: true,
+        source_per_relationship: true,
+        chronology_required: true,
+        primary_sources_preferred: true,
+        independent_corroboration: true,
+        counter_evidence_required: true,
+        alternative_explanations_required: true,
+        missing_evidence_disclosed: true,
+        unverified_claims_labelled: true,
+      },
+      prohibited_assumptions: [
+        'A political donation proves a purchased decision.',
+        'A beneficiary necessarily influenced the policy.',
+        'A policy benefiting a donor was designed for that donor.',
+        'A meeting proves an agreement.',
+        'A shared political interest proves coordination.',
+        'A public-interest justification is necessarily genuine or necessarily false.',
+      ],
+      output: {
+        sections: [
+          'Executive Summary',
+          'Public Purpose and Government Action',
+          'The Opening Created or Preserved',
+          'Private Interests and Beneficiaries',
+          'Funding and Political Relationships',
+          'Access and Lobbying Chronology',
+          'Policy Adoption and Implementation',
+          'Financial and Strategic Outcomes',
+          'Counter-Evidence and Alternative Explanations',
+          'Falsification Tests',
+          'Evidence Gaps',
+          'Final Evidence Assessment',
+        ],
+        conclusion_rule:
+          'Report separately what happened, who benefited, who had access, what influence is evidenced and what remains unproven.',
+      },
+      integration: {
+        scav: 'Identify policy claims, actors and government decisions.',
+        forager:
+          'Collect and verify public records, financial disclosures, lobbying records and independent reporting.',
+        ascent:
+          'Examine narratives, public justifications, omissions and competing explanations.',
+        panoptic:
+          'Build chronology, relationships, policy changes and beneficiary analysis.',
+        corvus: 'Coordinate evidence, validation, review and final reporting.',
+      },
+      user_control: {
+        automatic_accusations: false,
+        human_approval_of_conclusions: true,
+        allow_multiple_beneficiaries: true,
+        allow_multiple_donors: true,
+        allow_multiple_organisations: true,
+        allow_inconclusive_results: true,
+      },
+    },
+  },
 ];
+
+export function getActiveSqueezeThroughFramework(): DeclarativePack | null {
+  const packs = getInitialOrRepairedPacks();
+  return (
+    packs.find((p) => p.enabled !== false && p.type === 'framework' && p.id === 'scav-squeeze-through-001') ||
+    packs.find(
+      (p) =>
+        p.enabled !== false &&
+        p.type === 'framework' &&
+        (p.id.includes('squeeze') || /squeeze\s*through/i.test(p.name))
+    ) ||
+    null
+  );
+}
 
 export function getInitialOrRepairedPacks(): DeclarativePack[] {
   let existing: DeclarativePack[] = [];
@@ -300,26 +520,136 @@ export function getInitialOrRepairedPacks(): DeclarativePack[] {
   return merged;
 }
 
+export function listPackSnapshots(): PackSnapshot[] {
+  try {
+    const raw =
+      typeof localStorage !== 'undefined' ? localStorage.getItem(PACK_SNAPSHOT_STORAGE_KEY) : null;
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function writePackSnapshots(snapshots: PackSnapshot[]): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PACK_SNAPSHOT_STORAGE_KEY, JSON.stringify(snapshots.slice(0, 25)));
+    }
+  } catch {
+    // storage unavailable
+  }
+}
+
+export function savePackSnapshot(
+  currentPacks: DeclarativePack[],
+  reason: string,
+  upgradeId?: string
+): string {
+  const snapshotId = 'snap_' + uid();
+  const snap: PackSnapshot = {
+    snapshotId,
+    createdAt: new Date().toISOString(),
+    reason: reason.slice(0, 160),
+    upgradeId,
+    packCount: currentPacks.length,
+    packs: structuredClone(currentPacks),
+  };
+  const existing = listPackSnapshots();
+  writePackSnapshots([snap, ...existing]);
+  return snapshotId;
+}
+
+export function installPackWithSnapshot(
+  packRaw: unknown,
+  reason: string,
+  upgradeId?: string
+): {
+  installed: DeclarativePack;
+  rollbackToSnapshotId: string;
+  totalPacks: number;
+} {
+  const valid = validateDeclarativePack(packRaw);
+  const current = getInitialOrRepairedPacks();
+  const rollbackToSnapshotId = savePackSnapshot(current, reason, upgradeId);
+  const installed: DeclarativePack = {
+    ...valid,
+    enabled: true,
+    installedAt: new Date().toISOString(),
+  };
+  const next = [installed, ...current.filter((p) => p.id !== installed.id)];
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PACK_STORAGE_KEY, JSON.stringify(next));
+      window.dispatchEvent(new Event('scavenger-packs-updated'));
+    }
+  } catch {
+    throw new Error('Could not persist Upgrade Centre packs to local storage.');
+  }
+
+  if (installed.type === 'theme' && typeof document !== 'undefined') {
+    const root = document.documentElement;
+    for (const [k, v] of Object.entries(installed.data || {})) {
+      if (k.startsWith('--') && typeof v === 'string') {
+        root.style.setProperty(k, v);
+      }
+    }
+  }
+
+  return {
+    installed,
+    rollbackToSnapshotId,
+    totalPacks: next.length,
+  };
+}
+
+export function rollbackPackToSnapshot(snapshotId: string): {
+  restoredAt: string;
+  snapshot: PackSnapshot;
+  packCount: number;
+} {
+  const snapshots = listPackSnapshots();
+  const hit = snapshots.find((s) => s.snapshotId === snapshotId);
+  if (!hit) {
+    throw new Error(`Upgrade Centre snapshot "${snapshotId}" not found.`);
+  }
+  const restored = Array.isArray(hit.packs) ? hit.packs : [];
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(PACK_STORAGE_KEY, JSON.stringify(restored));
+      window.dispatchEvent(new Event('scavenger-packs-updated'));
+    }
+  } catch {
+    throw new Error('Could not restore Upgrade Centre snapshot to local storage.');
+  }
+
+  if (typeof document !== 'undefined') {
+    const activeTheme = restored.find((p) => p.enabled !== false && p.type === 'theme');
+    if (activeTheme?.data) {
+      const root = document.documentElement;
+      for (const [k, v] of Object.entries(activeTheme.data)) {
+        if (k.startsWith('--') && typeof v === 'string') {
+          root.style.setProperty(k, v);
+        }
+      }
+    }
+  }
+
+  return {
+    restoredAt: new Date().toISOString(),
+    snapshot: hit,
+    packCount: restored.length,
+  };
+}
+
+
 
 export function validateDeclarativePack(raw: unknown): Omit<DeclarativePack, 'enabled' | 'installedAt'> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     throw new Error('Upgrade package must be a JSON object.');
   }
   const x = raw as Record<string, any>;
-  const isExecutable = x.format === 'scavenger-executable-pack' && x.type === 'executable-extension';
-  if (x.format !== 'scavenger-pack' && x.format !== 'busybody-upgrade' && !isExecutable) {
-    throw new Error('Incompatible format: expected "scavenger-pack", "busybody-upgrade", or "scavenger-executable-pack".');
-  }
-  if (Number(x.packageVersion) !== 1) {
-    throw new Error('Unsupported packageVersion (expected 1).');
-  }
-  if (typeof x.id !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/i.test(x.id)) {
-    throw new Error('Package ID must be 2–64 alphanumeric/hyphen/dot characters.');
-  }
-  if (typeof x.name !== 'string' || !x.name.trim() || x.name.length > 120) {
-    throw new Error('Package name is missing or exceeds 120 characters.');
-  }
-
   const allowedTypes: DeclarativePackType[] = [
     'theme',
     'template',
@@ -335,6 +665,22 @@ export function validateDeclarativePack(raw: unknown): Omit<DeclarativePack, 'en
     'guided-workflow',
     'executable-extension',
   ];
+  const inferredFormat = !x.format && Number(x.packageVersion) === 1 && allowedTypes.includes(x.type)
+    ? 'scavenger-pack'
+    : x.format;
+  const isExecutable = inferredFormat === 'scavenger-executable-pack' && x.type === 'executable-extension';
+  if (inferredFormat !== 'scavenger-pack' && inferredFormat !== 'busybody-upgrade' && !isExecutable) {
+    throw new Error('Incompatible format: expected "scavenger-pack", "busybody-upgrade", or "scavenger-executable-pack".');
+  }
+  if (Number(x.packageVersion) !== 1) {
+    throw new Error('Unsupported packageVersion (expected 1).');
+  }
+  if (typeof x.id !== 'string' || !/^[a-z0-9][a-z0-9._-]{1,63}$/i.test(x.id)) {
+    throw new Error('Package ID must be 2–64 alphanumeric/hyphen/dot characters.');
+  }
+  if (typeof x.name !== 'string' || !x.name.trim() || x.name.length > 120) {
+    throw new Error('Package name is missing or exceeds 120 characters.');
+  }
   if (!allowedTypes.includes(x.type)) {
     throw new Error(
       `Unsupported module type "${String(x.type)}".`
@@ -371,14 +717,38 @@ export function validateDeclarativePack(raw: unknown): Omit<DeclarativePack, 'en
       throw new Error('Template pack requires string "title" and "prompt" (<= 5000 chars).');
     }
   } else if (x.type === 'framework') {
-    if (
-      typeof d.title !== 'string' ||
-      !Array.isArray(d.stages) ||
-      d.stages.length === 0 ||
-      d.stages.length > 30 ||
-      d.stages.some((s: unknown) => typeof s !== 'string' || s.length > 300)
-    ) {
-      throw new Error('Framework pack requires "title" and 1–30 plain-text "stages".');
+    const hasFlatStages =
+      Array.isArray(d.stages) &&
+      d.stages.length > 0 &&
+      d.stages.length <= 30 &&
+      !d.stages.some((s: unknown) => typeof s !== 'string' || s.length > 400);
+    const hasStructuredStages =
+      Array.isArray(d.investigation_stages) &&
+      d.investigation_stages.length > 0 &&
+      d.investigation_stages.length <= 20 &&
+      !d.investigation_stages.some(
+        (st: unknown) =>
+          !st ||
+          typeof st !== 'object' ||
+          typeof (st as Record<string, unknown>).name !== 'string' ||
+          String((st as Record<string, unknown>).name).length > 140 ||
+          (Array.isArray((st as Record<string, unknown>).questions) &&
+            ((st as Record<string, unknown>).questions as unknown[]).some(
+              (q) => typeof q !== 'string' || q.length > 400
+            ))
+      );
+    if (typeof d.title !== 'string' || (!hasFlatStages && !hasStructuredStages)) {
+      throw new Error(
+        'Framework pack requires "title" and either 1–30 plain-text "stages" or 1–20 structured "investigation_stages".'
+      );
+    }
+    if (!hasFlatStages && hasStructuredStages) {
+      d.stages = (d.investigation_stages as Array<{ stage?: number; name: string; questions?: string[] }>).map(
+        (st, idx) =>
+          `Stage ${st.stage ?? idx + 1}: ${st.name}${
+            Array.isArray(st.questions) && st.questions[0] ? ` — ${st.questions[0]}` : ''
+          }`
+      );
     }
   } else if (x.type === 'source-preset') {
     if (
@@ -576,7 +946,7 @@ export function validateDeclarativePack(raw: unknown): Omit<DeclarativePack, 'en
   }
 
   return {
-    format: x.format,
+    format: inferredFormat,
     packageVersion: 1,
     id: x.id,
     name: x.name.trim(),
@@ -595,7 +965,7 @@ function convertCoreRepairRecord(obj: Record<string, any>): Omit<DeclarativePack
   const repair = typeof obj.diagnosis?.repair === 'string' ? obj.diagnosis.repair : '';
   const isUidRepair = obj.id === 'scav-fix-uid-scope-v10-1' || /uid is not defined/i.test(obs);
   const statusText = isUidRepair
-    ? 'Verified resolved in SCAVENGER v10.2.0-unified (core id()/uid() scope unified).'
+    ? 'Verified resolved in SCAVENGER v11.5.0 (core id()/uid() scope unified).'
     : `Core repair diagnostic logged (${obs || 'manual code review record'}).`;
   return {
     format: 'scavenger-pack',
@@ -869,6 +1239,19 @@ export const STARTER_PACK_EXAMPLES: Record<string, Omit<DeclarativePack, 'enable
         'What documented advertiser boycotts, regulatory orders, or distribution bans occurred around this topic, and how do competing outlets frame or omit verified baseline facts?',
     },
   },
+  'ml-bias-variance': {
+    format: 'scavenger-pack',
+    packageVersion: 1,
+    id: 'ml-bias-variance-p12',
+    name: 'Bias and variance',
+    version: '1.0.0',
+    type: 'template',
+    data: {
+      title: 'Bias and variance (page 12)',
+      prompt:
+        'Explain bias, variance and overfitting simply, with one example. Then ask me three questions.',
+    },
+  },
   'ui-customizer': {
     format: 'scavenger-pack',
     packageVersion: 1,
@@ -944,7 +1327,7 @@ export const STARTER_PACK_EXAMPLES: Record<string, Omit<DeclarativePack, 'enable
       redirectMode: 'web-app',
       redirectTargetUrl: '',
       defaultSourceTag: 'qr-field',
-      releaseVersion: '10.2.0-unified',
+      releaseVersion: '11.5.0',
       trackingEnabled: true,
       installGuidance:
         'Scan QR on any phone to launch SCAVENGER directly in the mobile browser, then tap Install SCAVENGER or Add to Home Screen. Updates roll out automatically without changing the QR code.',
@@ -1126,7 +1509,7 @@ export const STARTER_PACK_EXAMPLES: Record<string, Omit<DeclarativePack, 'enable
       appTitle: 'SCAVENGER Intelligence Engine',
       defaultPackageName: 'com.scavenger.intelligence',
       versionCode: 103,
-      versionName: '10.2.1',
+      versionName: '11.5.0',
       orientation: 'sensor',
       entryHtml: 'index.html',
       targetApp: {
@@ -1141,6 +1524,24 @@ export const STARTER_PACK_EXAMPLES: Record<string, Omit<DeclarativePack, 'enable
           allowFileAccess: true,
         },
       },
+    },
+  },
+  'nervous-system': {
+    format: 'scavenger-pack',
+    packageVersion: 1,
+    id: 'scav-nervous-system-loop',
+    name: 'SCAVENGER Self-Improvement Nervous System Protocol',
+    version: '1.0.0',
+    type: 'framework',
+    data: {
+      title: 'Experience Graph + AgentEvolver + Staged Validation Loop',
+      stages: [
+        'Observe host event or diagnostic gap -> emit sanitized evidence reference (zero secrets)',
+        'Self-navigate prior Experience Graph records & sibling outcomes before proposing patch',
+        'Run 4-stage validation (preflight -> prevalidation -> probe -> staged) with allowlist check',
+        'Submit through Upgrade Centre gate (approval required for medium/high risk or code) with rollback snapshot ref',
+        'Monitor post-apply outcomes, attribute reward delta, rollback via Upgrade Centre if worse, and store lesson',
+      ],
     },
   },
 };
@@ -1379,7 +1780,7 @@ export function runAutonomousInspector(
         appTitle: 'SCAVENGER Intelligence Engine',
         defaultPackageName: 'com.scavenger.intelligence',
         versionCode: 103,
-        versionName: '10.2.1',
+        versionName: '11.5.0',
         orientation: 'sensor',
         entryHtml: 'index.html',
         targetApp: {
@@ -1651,7 +2052,7 @@ export interface CreatorCapabilityBriefing {
 export function generateCreatorCapabilityBriefing(
   installedPacks: DeclarativePack[],
   activeCase: InvestigationCase,
-  userEmail: string = 'lizosiyabonga@gmail.com'
+  userEmail: string = ''
 ): CreatorCapabilityBriefing {
   const generatedAt = new Date().toISOString();
   const packList = installedPacks.map((p) => {
@@ -1716,7 +2117,7 @@ export function generateCreatorCapabilityBriefing(
     `# SCAVENGER / CORVUS — Creator & Lead Engineer Briefing`,
     `**Prepared For:** ${userEmail} (Private Lead Engineer View)`,
     `**Generated At:** ${generatedAt}`,
-    `**Active Platform Version:** v10.2.0-unified`,
+    `**Active Platform Version:** see Settings & More`,
     `**Active Investigation:** "${activeCase.title || 'Untitled'}" (${activeCase.docs.length} sources, ${activeCase.edges.length} relationships, ${activeCase.events.length} timeline events)`,
     ``,
     `---`,
@@ -1769,7 +2170,7 @@ export function generateCreatorCapabilityBriefing(
     generatedAt,
     creatorUser: userEmail,
     appTitle: 'SCAVENGER / CORVUS',
-    releaseVersion: '10.2.0-unified',
+    releaseVersion: '11.5.0',
     installedUpdateCount: packList.length,
     installedUpdates: packList,
     capabilities,

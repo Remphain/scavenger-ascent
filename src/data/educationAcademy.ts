@@ -17,6 +17,7 @@ import {
 import { buildTermWeeklyLessons } from './schoolLessonPlans.ts';
 
 export type StudyLevelKey =
+  | 'grade_r'
   | 'grade_1'
   | 'grade_2'
   | 'grade_3'
@@ -416,6 +417,7 @@ export function normalizeToSchoolPhase(level: StudyLevelKey): SchoolPhaseKey {
 
 export const GRADE_STUDY_LEVELS: StudyLevelMeta[] = (
   [
+    ['grade_r', 0, 'Ages ~5–6 · Grade R (Reception)', 15, 50, 80, '100% Continuous Observation & Informal Play-Based Check'],
     ['grade_1', 1, 'Ages ~6–7 · Early Primary', 15, 50, 80, '80% Continuous Observation · 20% Short Check'],
     ['grade_2', 2, 'Ages ~7–8 · Early Primary', 20, 50, 80, '80% Continuous Observation · 20% Short Check'],
     ['grade_3', 3, 'Ages ~8–9 · End of Foundation', 25, 50, 80, '75% Continuous Assessment · 25% Term Check'],
@@ -429,20 +431,24 @@ export const GRADE_STUDY_LEVELS: StudyLevelMeta[] = (
     ['grade_11', 11, 'Ages ~16–17 · Upper Secondary Year 2', 55, 50, 80, '25% Continuous Assessment (SBA) · 75% Final Mock Exam'],
     ['grade_12', 12, 'Ages ~17–18 · Exit Examination Year', 60, 50, 80, '25% Continuous Assessment (SBA) · 75% Final Mock Exam'],
   ] as const
-).map(([key, num, stage, examMins, passPct, distPct, ratio]) => ({
-  key: key as SadcGradeKey,
-  label: `Grade ${num}`,
-  shortLabel: `Gr ${num}`,
-  group: 'school' as const,
-  typicalAgeOrStage: stage,
-  creditEquivalent: `Full-Year Grade ${num} Hours`,
-  examDurationMinutes: examMins,
-  passMarkPct: passPct,
-  distinctionMarkPct: distPct,
-  assessmentRatio: ratio,
-  overview: `Full 4-term annual curriculum track structured for Grade ${num} across 40 teaching weeks.`,
-  adreLevelLabel: `Grade ${num}`,
-}));
+).map(([key, num, stage, examMins, passPct, distPct, ratio]) => {
+  const display = num === 0 ? 'Grade R' : `Grade ${num}`;
+  const shortDisplay = num === 0 ? 'Gr R' : `Gr ${num}`;
+  return {
+    key: key as SadcGradeKey,
+    label: display,
+    shortLabel: shortDisplay,
+    group: 'school' as const,
+    typicalAgeOrStage: stage,
+    creditEquivalent: `Full-Year ${display} Hours`,
+    examDurationMinutes: examMins,
+    passMarkPct: passPct,
+    distinctionMarkPct: distPct,
+    assessmentRatio: ratio,
+    overview: `Full 4-term annual curriculum track structured for ${display} across 40 teaching weeks.`,
+    adreLevelLabel: display,
+  };
+});
 
 export function getStudyLevelMeta(key: StudyLevelKey): StudyLevelMeta {
   return (
@@ -461,6 +467,7 @@ export function mapAcademicLevelToStudyLevel(lvl: AcademicLevel): StudyLevelKey 
 
 export function mapAdreLevelToStudyLevel(label: string): StudyLevelKey {
   const n = label.toLowerCase();
+  if (/grade\s*r(?![a-z])/.test(n)) return 'grade_r';
   const single = /grade\s*(\d{1,2})(?!\s*[-–])/.exec(n);
   if (single) {
     const g = Number(single[1]);
@@ -514,7 +521,7 @@ export function saveAcademyProgress(state: AcademyProgressState): void {
 
 function levelPrefix(level: StudyLevelKey): string {
   const g = getGradeNumber(level);
-  if (g !== null) return `G${g}`;
+  if (g !== null) return g === 0 ? 'GR' : `G${g}`;
   switch (level) {
     case 'grade_1_3':
       return 'FND';
@@ -542,7 +549,7 @@ function levelPrefix(level: StudyLevelKey): string {
 function levelDegreeTitle(level: StudyLevelKey, discipline: string): string {
   const g = getGradeNumber(level);
   if (g !== null) {
-    return `Grade ${g} Full-Year Study Track: ${discipline}`;
+    return `${g === 0 ? 'Grade R' : `Grade ${g}`} Full-Year Study Track: ${discipline}`;
   }
   switch (level) {
     case 'grade_1_3':
@@ -610,6 +617,7 @@ function buildProfessionRequirementsForDomain(
 
   if (disciplineName.toLowerCase().includes('sport business')) {
     const entryByLevel: Record<StudyLevelKey, string[]> = {
+      grade_r: ['Playful curiosity about teamwork, taking turns fairly, and counting objects or game points to 10.'],
       grade_1: ['Early curiosity about teamwork, fairness, and counting points in games.'],
       grade_2: ['Simple addition, reading short rules, and fair-play habits.'],
       grade_3: ['Grouping, basic money concepts, and cooperative team activities.'],
@@ -1249,6 +1257,7 @@ function inferSubjectCategory(name: string): SadcSubjectCategory {
 }
 
 function buildGradeProgressionNote(gradeNum: number | null, phaseKey: SchoolPhaseKey): string {
+  if (gradeNum === 0) return 'Grade R reception readiness: learning through structured play, concrete objects, songs, stories, and oral observation.';
   if (gradeNum === 1) return 'Grade 1 entry focus: concrete examples, oral confidence, and foundational habits.';
   if (gradeNum === 2) return 'Grade 2 consolidation: independent practice, guided reading, and pattern fluency.';
   if (gradeNum === 3) return 'Grade 3 phase exit: multi-step reasoning, clear sentences, and smooth transition to Intermediate.';
@@ -1261,7 +1270,7 @@ function buildGradeProgressionNote(gradeNum: number | null, phaseKey: SchoolPhas
   if (gradeNum === 10) return 'Grade 10 foundation: establishing the full exit-qualification syllabus base and SBA discipline.';
   if (gradeNum === 11) return 'Grade 11 analytical depth: complex problem sets, research tasks, and exam-level synthesis.';
   if (gradeNum === 12) return 'Grade 12 exit-exam synthesis: full past-style papers, mark-scheme precision, and timed mastery.';
-  if (phaseKey === 'grade_1_3') return 'Foundation Phase progression across Grades 1–3.';
+  if (phaseKey === 'grade_1_3') return 'Foundation Phase progression across Grades R–3.';
   if (phaseKey === 'grade_4_6') return 'Intermediate Phase progression across Grades 4–6.';
   if (phaseKey === 'grade_7_9') return 'Senior Phase progression across Grades 7–9.';
   return 'FET / Upper Secondary progression across Grades 10–12.';
@@ -1290,14 +1299,14 @@ function buildSchoolTrack(
   const gradeNum = getGradeNumber(level);
   const regionalPhaseLabel = region.phaseLabels[phaseKey];
   const displayLevelLabel = gradeNum !== null
-    ? `Grade ${gradeNum} (${regionalPhaseLabel.split('(')[0].trim()})`
+    ? `${gradeNum === 0 ? 'Grade R' : `Grade ${gradeNum}`} (${regionalPhaseLabel.split('(')[0].trim()})`
     : regionalPhaseLabel;
 
   const matchedSubject = region.subjectsByPhase[phaseKey].find(
     (s) => s.name.toLowerCase() === disciplineName.toLowerCase()
   );
   const hoursSpec = getAnnualSubjectHours(
-    gradeNum !== null ? (`grade_${gradeNum}` as SadcGradeKey) : phaseKey,
+    gradeNum !== null ? ((gradeNum === 0 ? 'grade_r' : `grade_${gradeNum}`) as SadcGradeKey) : phaseKey,
     {
       name: disciplineName,
       category: matchedSubject?.category || inferSubjectCategory(disciplineName),

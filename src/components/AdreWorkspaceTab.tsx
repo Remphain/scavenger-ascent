@@ -7,6 +7,7 @@ import {
   Download,
   Eye,
   FileText,
+  FolderPlus,
   GraduationCap,
   History,
   Image as ImageIcon,
@@ -66,6 +67,10 @@ import {
   saveAdreStudioSnapshot,
   type AdreStudioSnapshot,
 } from '../lib/adreDb.ts';
+import {
+  getSelectedLibraryCountryCode,
+  saveTextToLibrary,
+} from '../lib/libraryStore.ts';
 import { ADRE_SAFETY_GATE_NOTICE, evaluateAdreSafetyGate } from '../lib/adreRules.ts';
 import {
   buildCrossReferencedChatContext,
@@ -85,6 +90,8 @@ interface AdreWorkspaceTabProps {
   onSubTabChange?: (subTab: AdreSubTabKey) => void;
   onUpdateCase: (updater: (c: InvestigationCase) => InvestigationCase) => void;
   onOpenInPhotoStudio?: (handoff: StudioHandoffPayload) => void;
+  onOpenAndre?: () => void;
+  onOpenSettings?: () => void;
 }
 
 const ADAPTER_OPTIONS = [
@@ -218,6 +225,8 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
   onSubTabChange,
   onUpdateCase,
   onOpenInPhotoStudio,
+  onOpenAndre,
+  onOpenSettings,
 }) => {
   const [subTab, setSubTab] = useState<AdreSubTabKey>(initialSubTab || 'studio');
   const [state, setState] = useState<AdreWorkspaceClientState | null>(null);
@@ -1295,10 +1304,10 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div>
             <h2 className="text-lg font-semibold text-stone-900 dark:text-zinc-100">
-              ADRE Studio — Narrative Learning, Safety Gate &amp; Forage Engine
+              Document &amp; Story Reader (ADRE Studio)
             </h2>
             <p className="text-xs text-stone-500 dark:text-zinc-400 mt-1">
-              Uploads and extracts PDFs &amp; scripts offline with PDF.js, checks every text through Safety Gate (v1), builds source-attributed narrative profiles separate from SCAV evidence, and powers Andre Tutor &amp; ADRE Chat.
+              Upload and read PDFs or scripts offline, check writing clarity and safety, keep your reading notes separate from verified case evidence, and ask Andre Tutor for guidance.
             </p>
           </div>
           <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-xs font-semibold text-blue-800 dark:text-blue-200 self-start">
@@ -1329,7 +1338,7 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
             {subTab === 'status' && (
               <>
                 <BookOpen className="w-3.5 h-3.5" />
-                Status &amp; Glossary ({unreadAlerts})
+                Moved to Settings &amp; More
               </>
             )}
           </div>
@@ -1621,6 +1630,30 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
                           >
                             <RefreshCw className="w-3 h-3" /> Reprocess
                           </button>
+
+                          {doc.extractedText?.trim() && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                const cc = getSelectedLibraryCountryCode();
+                                const cleanName = doc.name.replace(/\.(pdf|docx?|rtf|epub)$/i, '');
+                                const added = await saveTextToLibrary(
+                                  `${cleanName} (ADRE notes).txt`,
+                                  doc.extractedText,
+                                  cc
+                                );
+                                setInfoBanner(
+                                  added
+                                    ? `Saved "${cleanName}" to your offline Library.`
+                                    : `"${cleanName}" is already saved in your Library.`
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 px-2 py-1 border border-stone-300 dark:border-zinc-700 rounded hover:border-blue-600"
+                              title="Save extracted text into your offline Library"
+                            >
+                              <FolderPlus className="w-3 h-3" /> Save to Library
+                            </button>
+                          )}
 
                           {confirmRemoveId !== doc.id ? (
                             <button
@@ -2315,188 +2348,32 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
         </div>
       )}
 
-      {/* 2. ANDRE TUTOR */}
-      {subTab === 'tutor' && state && (
-        <section className="p-6 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-5">
-          <div className="p-3.5 rounded-md border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/20 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
-            <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-400" />
-            <span>
-              <strong>Educational Information Only:</strong> Andre explains academic concepts and quizzes you at your chosen level. Harm Gate v1, emergency redirects, and Reply Rule v1 (clean gentle restatement without grammar scolding) are active.
-            </span>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs items-end">
-            <div>
-              <label className="block font-medium text-stone-600 dark:text-zinc-400 mb-1">
-                Study Level
-              </label>
-              <select
-                value={state.prefs.tutorLevel}
-                onChange={async (e) => {
-                  const res = await updateAdrePrefsApi({ tutorLevel: e.target.value });
-                  setState(res.state);
-                }}
-                className="w-full px-3 py-2 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
-              >
-                {ADRE_STUDY_LEVELS.map((lv) => (
-                  <option key={lv} value={lv}>
-                    {lv}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block font-medium text-stone-600 dark:text-zinc-400 mb-1">
-                Academic Discipline
-              </label>
-              <select
-                value={state.prefs.tutorDiscipline}
-                onChange={async (e) => {
-                  const res = await updateAdrePrefsApi({ tutorDiscipline: e.target.value });
-                  setState(res.state);
-                }}
-                className="w-full px-3 py-2 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
-              >
-                {ADRE_DISCIPLINES.map((d) => (
-                  <option key={d} value={d}>
-                    {d}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block font-medium text-stone-600 dark:text-zinc-400 mb-1">
-                Reply Rule (Clean Restatement)
-              </label>
-              <select
-                value={state.prefs.replyRuleVersion || 'v1'}
-                onChange={async (e) => {
-                  const res = await updateAdrePrefsApi({
-                    replyRuleVersion: e.target.value as 'v1' | 'off',
-                  });
-                  setState(res.state);
-                }}
-                className="w-full px-3 py-2 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
-              >
-                <option value="v1">Reply Rule v1 (Active — gentle restatement)</option>
-                <option value="off">Off</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="space-y-3 max-h-96 overflow-y-auto p-3 bg-stone-50 dark:bg-zinc-950 border border-stone-200 dark:border-zinc-800 rounded-md">
-            {state.tutorMsgs.length === 0 ? (
-              <p className="text-xs text-stone-500">
-                Ask Andre to explain a concept, set a quiz question, or walk through a study problem.
+      {/* 2. ANDRE TUTOR (Redirect to single companion in Education Hub) */}
+      {subTab === 'tutor' && (
+        <section className="p-6 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-4">
+          <div className="flex items-start gap-3">
+            <GraduationCap className="w-5 h-5 text-cyan-600 dark:text-cyan-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <h3 className="text-base font-semibold text-stone-900 dark:text-zinc-100">
+                Andre Tutor has one home in Education
+              </h3>
+              <p className="text-xs text-stone-600 dark:text-zinc-300 leading-relaxed">
+                To keep one companion across the whole app, Andre Tutor now lives only in{' '}
+                <strong>Education → Andre Tutor</strong> with the assessed-work boundary, level
+                dial, and editable learning ledger.
               </p>
-            ) : (
-              state.tutorMsgs.map((m) => (
-                <div
-                  key={m.id}
-                  className={`p-3 rounded-md text-xs ${
-                    m.role === 'user'
-                      ? 'bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900'
-                      : m.safetyKind
-                        ? 'bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-800'
-                        : 'bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800'
-                  }`}
-                >
-                  <div className="flex justify-between items-center font-semibold mb-1 text-[11px] text-stone-500 gap-2">
-                    <span>{m.role === 'user' ? 'Learner' : `Andre (${m.provider || 'Tutor'})`}</span>
-                    <div className="flex items-center gap-2">
-                      {m.role === 'assistant' && speechSynthSupported && (
-                        <button
-                          type="button"
-                          onClick={() => handleReadAloud(m.id, m.text)}
-                          className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-stone-300 dark:border-zinc-700 text-[10px]"
-                        >
-                          {speakingMsgId === m.id ? (
-                            <>
-                              <VolumeX className="w-3 h-3" /> Stop
-                            </>
-                          ) : (
-                            <>
-                              <Volume2 className="w-3 h-3" /> Read Aloud
-                            </>
-                          )}
-                        </button>
-                      )}
-                      <span className="font-mono-tabular">{m.at.slice(11, 19)}</span>
-                    </div>
-                  </div>
-                  <div className="whitespace-pre-wrap text-stone-800 dark:text-zinc-200">{m.text}</div>
-                </div>
-              ))
-            )}
+            </div>
           </div>
-
-          <div className="flex flex-col sm:flex-row gap-2">
-            <input
-              value={tutorInput}
-              onChange={(e) => setTutorInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleSendTutor();
-                }
-              }}
-              placeholder="Ask a study question, or type: quiz me on linear equations"
-              className="flex-1 px-3 py-2 text-sm bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
-            />
-            {speechRecSupported && (
-              <button
-                type="button"
-                onClick={() => handleToggleVoiceInput('tutor')}
-                className={`inline-flex items-center gap-1 px-3 py-2 text-xs rounded-md border ${
-                  listeningTarget === 'tutor'
-                    ? 'bg-red-600 text-white border-red-600'
-                    : 'border-stone-300 dark:border-zinc-700'
-                }`}
-                title="Voice input"
-              >
-                {listeningTarget === 'tutor' ? (
-                  <>
-                    <MicOff className="w-3.5 h-3.5" /> Listening...
-                  </>
-                ) : (
-                  <>
-                    <Mic className="w-3.5 h-3.5" /> Mic
-                  </>
-                )}
-              </button>
-            )}
+          {onOpenAndre && (
             <button
               type="button"
-              disabled={isTutoring || !tutorInput.trim()}
-              onClick={() => void handleSendTutor()}
-              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-blue-700 text-white rounded-md hover:bg-blue-800 disabled:opacity-50"
+              onClick={onOpenAndre}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-blue-700 text-white rounded-md hover:bg-blue-800"
             >
-              <Send className="w-3.5 h-3.5" />
-              {isTutoring ? 'Thinking...' : 'Ask Tutor'}
+              <GraduationCap className="w-4 h-4" />
+              Open Andre Tutor
             </button>
-            <button
-              type="button"
-              onClick={async () => {
-                const res = await runAdreTutorApi({ action: 'clear' });
-                setState(res.state);
-              }}
-              className="px-3 py-2 text-xs border border-stone-300 dark:border-zinc-700 rounded-md"
-            >
-              Clear Thread
-            </button>
-          </div>
-
-          <div className="pt-4 border-t border-stone-200 dark:border-zinc-800">
-            <AcademyCloneWorkbench
-              defaultTool="andre_tutor"
-              defaultLevel={mapAdreLevelToStudyLevel(state.prefs.tutorLevel)}
-              defaultDisciplineName={state.prefs.tutorDiscipline}
-              lockedTool
-              lockedDiscipline
-              compact
-              onAskTutor={(prompt) => setTutorInput(prompt)}
-            />
-          </div>
+          )}
         </section>
       )}
 
@@ -2979,270 +2856,26 @@ export const AdreWorkspaceTab: React.FC<AdreWorkspaceTabProps> = ({
         </section>
       )}
 
-      {/* 4. STATUS, ALERTS & TRANSLATION GLOSSARY */}
-      {subTab === 'status' && state && (
-        <div className="space-y-6">
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <section className="p-5 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-3">
-              <div className="text-sm font-semibold text-stone-900 dark:text-zinc-100">
-                ADRE Honest Capability Matrix
-              </div>
-              <div className="divide-y divide-stone-200 dark:divide-zinc-800 text-xs">
-                {CAPABILITY_MATRIX.map(([cap, st]) => (
-                  <div key={cap} className="py-2">
-                    <div className="font-medium text-stone-800 dark:text-zinc-200">{cap}</div>
-                    <div className="text-stone-500 dark:text-zinc-400">{st}</div>
-                  </div>
-                ))}
-              </div>
-            </section>
-
-            <section className="p-5 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-3">
-              <div className="flex items-center justify-between">
-                <div className="text-sm font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-1.5">
-                  <Bell className="w-4 h-4 text-amber-600" />
-                  ADRE Alerts ({state.alerts.length})
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      const res = await clearAdreAlertsApi();
-                      setState(res.state);
-                    }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs border border-stone-300 dark:border-zinc-700 rounded"
-                  >
-                    <Trash2 className="w-3 h-3" /> Clear
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => downloadJson(state, 'adre_workspace_backup.json')}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs border border-stone-300 dark:border-zinc-700 rounded"
-                  >
-                    <Download className="w-3 h-3" /> Export Backup
-                  </button>
-                </div>
-              </div>
-              <div className="space-y-2 max-h-64 overflow-y-auto text-xs">
-                {state.alerts.length === 0 ? (
-                  <p className="text-stone-500">No active alerts.</p>
-                ) : (
-                  state.alerts.slice(0, 20).map((al) => (
-                    <div key={al.id} className="p-2.5 border border-stone-200 dark:border-zinc-800 rounded">
-                      <div className="flex justify-between text-[11px] font-semibold">
-                        <span className="uppercase">{al.kind}</span>
-                        <span className="font-mono-tabular text-stone-500">{al.at.slice(0, 19)}</span>
-                      </div>
-                      <div className="text-stone-700 dark:text-zinc-300 mt-0.5">{al.text}</div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </section>
+      {/* 4. STATUS & GLOSSARY — MOVED TO SETTINGS & MORE */}
+      {subTab === 'status' && (
+        <section className="p-6 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-stone-900 dark:text-zinc-100">
+            <BookOpen className="w-4 h-4 text-blue-600" />
+            ADRE Status &amp; Glossary moved to Settings &amp; More
           </div>
-
-          {/* Bilingual Glossary + Ask-a-Speaker 3-Sentence Card */}
-          <section className="p-6 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-4">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <div>
-                <h3 className="text-sm font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-1.5">
-                  <Languages className="w-4 h-4 text-blue-600" />
-                  Bilingual Translation Glossary &amp; Ask-a-Speaker Card
-                </h3>
-                <p className="text-xs text-stone-500 dark:text-zinc-400">
-                  Original-language passages remain immutable. Track register/slang tags and export a 3-sentence "Ask a Speaker" card for native speaker review.
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2 text-xs">
-                <button
-                  type="button"
-                  onClick={handleExportSpeakerCard}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 border border-stone-300 dark:border-zinc-700 rounded hover:bg-stone-50 dark:hover:bg-zinc-800"
-                >
-                  <Download className="w-3 h-3" /> Export Ask-a-Speaker (3 Sentences)
-                </button>
-                <input
-                  ref={speakerCardInputRef}
-                  type="file"
-                  accept="application/json"
-                  className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handleImportSpeakerCard(f);
-                    e.target.value = '';
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => speakerCardInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 border border-stone-300 dark:border-zinc-700 rounded hover:bg-stone-50 dark:hover:bg-zinc-800"
-                >
-                  <Upload className="w-3 h-3" /> Import Speaker Card JSON
-                </button>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
-              <select
-                value={glLang}
-                onChange={(e) => setGlLang(e.target.value)}
-                className="px-3 py-2 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
-              >
-                {ADRE_LANGUAGES.map((l) => (
-                  <option key={l} value={l}>
-                    {l}
-                  </option>
-                ))}
-              </select>
-              <input
-                value={glOrig}
-                onChange={(e) => setGlOrig(e.target.value)}
-                placeholder="Original source phrase *"
-                className="px-3 py-2 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
-              />
-              <input
-                value={glTr}
-                onChange={(e) => setGlTr(e.target.value)}
-                placeholder="Translation *"
-                className="px-3 py-2 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
-              />
-              <select
-                value={glRegisterTag}
-                onChange={(e) => setGlRegisterTag(e.target.value as (typeof REGISTER_TAGS)[number])}
-                className="px-3 py-2 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
-              >
-                {REGISTER_TAGS.map((rt) => (
-                  <option key={rt} value={rt}>
-                    Register: {rt}
-                  </option>
-                ))}
-              </select>
-              <input
-                value={glToneLabel}
-                onChange={(e) => setGlToneLabel(e.target.value)}
-                placeholder="Tone label (optional)"
-                className="px-3 py-2 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
-              />
-              <select
-                value={glConf}
-                onChange={(e) => setGlConf(e.target.value as 'low' | 'medium' | 'high')}
-                className="px-3 py-2 bg-stone-50 dark:bg-zinc-950 border border-stone-300 dark:border-zinc-700 rounded-md"
-              >
-                <option value="low">Confidence: Low</option>
-                <option value="medium">Confidence: Medium</option>
-                <option value="high">Confidence: High</option>
-              </select>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
-              <label className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={glVerified}
-                  onChange={(e) => setGlVerified(e.target.checked)}
-                />
-                <span>Verified by a competent speaker</span>
-              </label>
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={isTranslating || !glOrig.trim()}
-                  onClick={async () => {
-                    setIsTranslating(true);
-                    setErrorMsg(null);
-                    try {
-                      const res = await adreGlossaryActionApi({
-                        action: 'translate_assist',
-                        orig: glOrig.trim(),
-                        targetLang: glLang,
-                      });
-                      setState(res.state);
-                      setGlOrig('');
-                      setGlTr('');
-                    } catch (err: any) {
-                      setErrorMsg(err?.message || 'AI draft translation failed.');
-                    } finally {
-                      setIsTranslating(false);
-                    }
-                  }}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 border border-stone-300 dark:border-zinc-700 rounded-md hover:bg-stone-50 dark:hover:bg-zinc-800 disabled:opacity-40"
-                >
-                  <Sparkles className="w-3.5 h-3.5 text-blue-600" />
-                  {isTranslating ? 'Drafting...' : 'AI Draft Translation (Unverified)'}
-                </button>
-                <button
-                  type="button"
-                  disabled={!glOrig.trim() || !glTr.trim()}
-                  onClick={async () => {
-                    const res = await adreGlossaryActionApi({
-                      action: 'add',
-                      lang: glLang,
-                      orig: glOrig.trim(),
-                      tr: glTr.trim(),
-                      conf: glConf,
-                      registerTag: glRegisterTag,
-                      toneLabel: glToneLabel.trim() || undefined,
-                      verified: glVerified,
-                    });
-                    setState(res.state);
-                    setGlOrig('');
-                    setGlTr('');
-                    setGlToneLabel('');
-                    setGlVerified(false);
-                  }}
-                  className="px-4 py-1.5 font-semibold bg-blue-700 text-white rounded-md hover:bg-blue-800 disabled:opacity-40"
-                >
-                  Add Glossary Entry
-                </button>
-              </div>
-            </div>
-
-            {state.glossary.length > 0 && (
-              <div className="divide-y divide-stone-200 dark:divide-zinc-800 text-xs pt-2">
-                {state.glossary.map((g) => (
-                  <div
-                    key={g.id}
-                    className="py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                  >
-                    <div>
-                      <div>
-                        <span className="font-semibold text-stone-900 dark:text-zinc-100">{g.lang}:</span>{' '}
-                        <span className="font-medium text-stone-800 dark:text-zinc-200">{g.orig}</span>{' '}
-                        <span aria-hidden="true">→</span>{' '}
-                        <span className="text-blue-700 dark:text-blue-400 font-medium">{g.tr}</span>
-                      </div>
-                      <div className="text-[11px] text-stone-500 font-mono-tabular">
-                        Confidence: {g.conf} · Register: {g.registerTag || 'Not sure'}
-                        {g.toneLabel ? ` · Tone: ${g.toneLabel}` : ''} ·{' '}
-                        {g.verified ? 'Speaker-Verified' : 'UNVERIFIED'}
-                        {g.translatedBy ? ` · ${g.translatedBy}` : ''}
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        const res = await adreGlossaryActionApi({ action: 'toggle_verify', id: g.id });
-                        setState(res.state);
-                      }}
-                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded border text-[11px] shrink-0 ${
-                        g.verified
-                          ? 'border-emerald-300 dark:border-emerald-800 text-emerald-700 dark:text-emerald-400'
-                          : 'border-amber-300 dark:border-amber-800 text-amber-700 dark:text-amber-400'
-                      }`}
-                    >
-                      {g.verified ? (
-                        <CheckCircle2 className="w-3 h-3" />
-                      ) : (
-                        <AlertTriangle className="w-3 h-3" />
-                      )}
-                      {g.verified ? 'Verified' : 'Verify Translation'}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </section>
-        </div>
+          <p className="text-xs text-stone-600 dark:text-zinc-400">
+            To keep one home per job, the ADRE Capability Matrix and Bilingual Translation Glossary now live inside Settings &amp; More.
+          </p>
+          {onOpenSettings && (
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="px-3.5 py-2 text-xs font-semibold bg-blue-700 text-white rounded-md hover:bg-blue-800"
+            >
+              Open Settings &amp; More
+            </button>
+          )}
+        </section>
       )}
     </div>
   );

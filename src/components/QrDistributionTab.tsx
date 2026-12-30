@@ -293,6 +293,35 @@ export const QrDistributionTab: React.FC<QrDistributionTabProps> = ({
           </div>
         </div>
 
+        <div className="p-3.5 rounded-lg bg-stone-50 dark:bg-zinc-950 border border-stone-200 dark:border-zinc-800 space-y-2">
+          <div className="text-xs font-semibold text-stone-900 dark:text-zinc-100">
+            New to QR sharing? Follow these 3 easy steps:
+          </div>
+          <ol className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-stone-600 dark:text-zinc-300">
+            <li className="p-2.5 rounded-md bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800">
+              <strong className="text-stone-900 dark:text-white">1. Open on your phone</strong>
+              <div className="mt-0.5">Scan the QR code below with your phone camera.</div>
+            </li>
+            <li className="p-2.5 rounded-md bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800">
+              <strong className="text-stone-900 dark:text-white">2. Install to home screen</strong>
+              <div className="mt-0.5">Tap &ldquo;Add to Home Screen&rdquo; so it opens like a normal app.</div>
+            </li>
+            <li className="p-2.5 rounded-md bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800">
+              <strong className="text-stone-900 dark:text-white">3. Move your saved work</strong>
+              <div className="mt-0.5">
+                Use <em>Back up everything</em> in Library to carry your files &amp; cases over.
+              </div>
+            </li>
+          </ol>
+          <button
+            type="button"
+            onClick={() => onNavigate('library')}
+            className="text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline"
+          >
+            Open Library backups →
+          </button>
+        </div>
+
         {statusMsg && (
           <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-800 rounded-md text-xs text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />

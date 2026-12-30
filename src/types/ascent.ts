@@ -6,6 +6,7 @@ export type AscentSectionKey =
   | 'strategy_lab'
   | 'trading_desk'
   | 'weather'
+  | 'local_sa'
   | 'global_monitor'
   | 'environmental'
   | 'alerts'

@@ -987,6 +987,15 @@ export const AscentTradingSuite: React.FC<Props> = ({
 
   return (
     <div className="space-y-5">
+      {/* Clear Novice Safety Label: Practice Money Only */}
+      <div className="px-4 py-2.5 rounded-lg border border-amber-300/80 dark:border-amber-800/80 bg-amber-50/80 dark:bg-amber-950/25 text-xs text-amber-900 dark:text-amber-200 flex items-center gap-2">
+        <ShieldAlert className="w-4 h-4 shrink-0 text-amber-700 dark:text-amber-400" />
+        <span>
+          <strong>Practice mode only (no real money).</strong> All balances, charts, and trades in
+          this Trading Lab are simulated for learning and strategy testing.
+        </span>
+      </div>
+
       {/* Shared Trading Sub-Bar */}
       <div className="p-4 bg-white dark:bg-[#1E222D] border border-[#E2E8F0] dark:border-[#2A2E39] rounded-xl flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">

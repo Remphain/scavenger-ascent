@@ -95,18 +95,27 @@ export const PWAInstallButton: React.FC = () => {
 };
 
 export const OfflineIndicator: React.FC = () => {
-  const isOnline = useOnlineStatus();
+  const { isOnline, isChecking, recheck } = useOnlineStatus();
   if (isOnline) return null;
 
   return (
-    <div
+    <button
+      type="button"
+      onClick={recheck}
       role="status"
       aria-live="polite"
-      className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 px-2.5 py-1 text-[11px] font-medium text-amber-900 dark:text-amber-200 whitespace-nowrap shrink-0"
+      title="Tap to re-check internet connection"
+      className="inline-flex items-center gap-1.5 rounded-md border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/60 px-2.5 py-1 text-[11px] font-medium text-amber-900 dark:text-amber-200 whitespace-nowrap shrink-0 hover:bg-amber-100 dark:hover:bg-amber-900/60 transition-colors"
     >
-      <WifiOff className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-      <span className="hidden sm:inline">Offline · Cached locally</span>
-      <span className="sm:hidden">Offline</span>
-    </div>
+      {isChecking ? (
+        <RefreshCw className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400 animate-spin" />
+      ) : (
+        <WifiOff className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+      )}
+      <span className="hidden sm:inline">
+        {isChecking ? 'Checking...' : 'Offline · Tap to retry'}
+      </span>
+      <span className="sm:hidden">{isChecking ? 'Checking...' : 'Offline'}</span>
+    </button>
   );
 };

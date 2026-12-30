@@ -280,6 +280,22 @@ Produce:
         : `AI provider router fallback: ${err?.message || String(err)}`;
   }
 
+  let missingKeyNotice: string | null = null;
+  if (!routedTelemetry) {
+    const isMissingKey =
+      !routerFailureNote ||
+      /no eligible|no.*key|api key|unset|missing|not configured/i.test(routerFailureNote);
+    missingKeyNotice = isMissingKey
+      ? 'No AI or search key is configured. SCAVENGER will not invent a smooth story — only keyless public APIs (Wikipedia, OpenAlex, Crossref, GDELT, Federal Register, FEC, LDA, FARA) are queried if online.'
+      : `AI provider unavailable (${routerFailureNote}). Running keyless source-only retrieval without generating an AI story.`;
+    preliminary = {
+      ...preliminary,
+      directSummary: missingKeyNotice,
+      reasoning:
+        'Stopped AI narrative synthesis because no active AI/search key was found. Running keyless public source lookup only.',
+    };
+  }
+
   const now = new Date().toISOString();
   const capabilities = buildSystemCapabilityRoster();
 
@@ -344,8 +360,11 @@ Produce:
     maxDocs: 20,
     startedAt: now,
     updatedAt: now,
-    activeStageLabel: 'Preliminary assessment complete · Ready for multi-system dispatch',
+    activeStageLabel: missingKeyNotice
+      ? 'No search/AI key configured · Running keyless public source lookup only'
+      : 'Preliminary assessment complete · Ready for multi-system dispatch',
     error: null,
+    missingKeyNotice,
     preliminary: {
       directSummary: preliminary.directSummary,
       needsDeeperInvestigation: preliminary.needsDeeperInvestigation,
@@ -1307,10 +1326,14 @@ REQUIRED QUALITY RULES:
       generatedAt: new Date().toISOString(),
       originalQuestion: session.originalQuestion,
       engineMode: 'statistical_nlp',
-      executiveSummary: `Investigating "${session.originalQuestion}" across ${docs.length} retrieved source(s) (${primaryCount} academic/primary), ${edges.length} quote-verified relationship(s), ${analysis?.clusters.length || 0} narrative cluster(s), and ${investigation.events.length} chronological milestone(s).`,
-      directAnswer: `${session.preliminary.directSummary} Across the retrieved corpus (${docs.length} sources), ${
-        academicDocs.length
-      } academic/primary records and ${edges.length} verified claims were analyzed.`,
+      executiveSummary:
+        docs.length === 0
+          ? `No search/AI key is configured and no external sources were retrieved for "${session.originalQuestion}". SCAVENGER will not produce an unverified story.`
+          : `[No AI/search key active — source-only summary, no AI narrative generated] Investigating "${session.originalQuestion}" across ${docs.length} retrieved source(s) (${primaryCount} academic/primary), ${edges.length} quote-verified relationship(s), ${analysis?.clusters.length || 0} narrative cluster(s), and ${investigation.events.length} chronological milestone(s).`,
+      directAnswer:
+        docs.length === 0
+          ? 'No AI or search key is active and zero sources were retrieved. Add a search/AI key or upload sources manually rather than relying on an ungrounded story.'
+          : `[No AI/search key active — strictly source-only readout] Across the retrieved corpus (${docs.length} sources), ${academicDocs.length} academic/primary records and ${edges.length} quote-verified claims were analyzed.`,
       researchMethodology:
         'Automated Question-to-Intelligence orchestration dispatched sub-questions across FORAGER (multi-adapter retrieval), SCAV 10 (verbatim-quote verification & 1–7 grading), ASCENT (TF-IDF + omission clustering), and PANOPTIC (chronology & falsification).',
       mainFindings,

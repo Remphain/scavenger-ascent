@@ -19,6 +19,7 @@ import {
   Globe,
   HardDriveDownload,
   Lightbulb,
+  MapPin,
   Scale,
   Settings,
   ShieldCheck,
@@ -41,6 +42,7 @@ import { AscentGlobalMonitor } from './AscentGlobalMonitor.tsx';
 import { AscentAssistantTab } from './AscentAssistantTab.tsx';
 import { AscentTaskManagerTab } from './AscentTaskManagerTab.tsx';
 import { AscentCrossDomainTab } from './AscentCrossDomainTab.tsx';
+import { SaLocalBriefingPanel } from './SaLocalBriefingPanel.tsx';
 
 import type { StudioHandoffPayload } from './ChatImageAttachmentCard.tsx';
 
@@ -67,14 +69,15 @@ const SECTION_NAV: Array<{
   { key: 'strategy_lab', label: '5. Strategy Lab', icon: FlaskConical },
   { key: 'trading_desk', label: '6. Trading Desk', icon: Wallet },
   { key: 'weather', label: '7. Weather', icon: CloudRain },
-  { key: 'global_monitor', label: '8. Global Intel', icon: Globe },
-  { key: 'environmental', label: '9. Environment', icon: Flame },
-  { key: 'alerts', label: '10. Alert Centre', icon: Bell },
-  { key: 'cross_domain', label: '11. Cross-Domain', icon: Flame },
-  { key: 'research_bridge', label: '12. Research', icon: FileSearch },
-  { key: 'archive_bridge', label: '13. Archive', icon: Archive },
-  { key: 'recommendations', label: '14. Recommendations', icon: Lightbulb },
-  { key: 'ascent_settings', label: '15. Settings', icon: Settings },
+  { key: 'local_sa', label: '8. SA Cities & Townships', icon: MapPin },
+  { key: 'global_monitor', label: '9. Global Intel', icon: Globe },
+  { key: 'environmental', label: '10. Environment', icon: Flame },
+  { key: 'alerts', label: '11. Alert Centre', icon: Bell },
+  { key: 'cross_domain', label: '12. Cross-Domain', icon: Flame },
+  { key: 'research_bridge', label: '13. Research', icon: FileSearch },
+  { key: 'archive_bridge', label: '14. Archive', icon: Archive },
+  { key: 'recommendations', label: '15. Recommendations', icon: Lightbulb },
+  { key: 'ascent_settings', label: '16. Settings', icon: Settings },
 ];
 
 export const AscentEcosystemHub: React.FC<Props> = ({
@@ -214,11 +217,14 @@ export const AscentEcosystemHub: React.FC<Props> = ({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="text-[11px] uppercase tracking-wider font-semibold text-[#089981]">
-              SCAVENGER Parent Framework · ASCENT Application Identity
+              Markets, Weather, Alerts &amp; Tasks · ASCENT
             </div>
             <h1 className="text-lg font-semibold text-slate-900 dark:text-white">
               ASCENT — Unified Intelligence Ecosystem
             </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Track global weather, market charts, watchlist alerts, scheduled tasks, and everyday assistant tools in one hub.
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-xs font-mono-tabular">
             <span className="px-2.5 py-1 rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722]">
@@ -265,7 +271,7 @@ export const AscentEcosystemHub: React.FC<Props> = ({
             aria-expanded={showModuleGrid}
             className="px-3 py-1.5 rounded-lg text-xs font-medium border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:border-[#2962FF] min-h-[36px]"
           >
-            {showModuleGrid ? 'Hide Module Grid' : 'Switch ASCENT Module (15)'}
+            {showModuleGrid ? 'Hide Module Grid' : `Switch ASCENT Module (${SECTION_NAV.length})`}
           </button>
         </div>
 
@@ -405,8 +411,8 @@ export const AscentEcosystemHub: React.FC<Props> = ({
               )}
 
               {panelId === 'weather_env_summary' && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                  <div className="p-3 rounded-lg border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722] flex items-center justify-between">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
+                  <div className="p-3 rounded-lg border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722] flex items-center justify-between gap-2">
                     <div>
                       <div className="font-semibold text-slate-900 dark:text-white">
                         Weather Hubs ({state.locations.length})
@@ -415,18 +421,29 @@ export const AscentEcosystemHub: React.FC<Props> = ({
                         {Object.keys(state.weatherByLocation).length} synced with Open-Meteo Forecast &amp; AQI
                       </div>
                     </div>
-                    <button type="button" onClick={() => changeSection('weather')} className="text-[#2962FF] font-semibold hover:underline">
+                    <button type="button" onClick={() => changeSection('weather')} className="text-[#2962FF] font-semibold hover:underline shrink-0">
                       Open Weather -&gt;
                     </button>
                   </div>
-                  <div className="p-3 rounded-lg border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722] flex items-center justify-between">
+                  <div className="p-3 rounded-lg border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722] flex items-center justify-between gap-2">
+                    <div>
+                      <div className="font-semibold text-slate-900 dark:text-white">
+                        SA Cities, Townships &amp; Growth
+                      </div>
+                      <div className="text-slate-500">GPS local match · Thriving businesses · Growth</div>
+                    </div>
+                    <button type="button" onClick={() => changeSection('local_sa')} className="text-[#089981] font-semibold hover:underline shrink-0">
+                      Explore SA -&gt;
+                    </button>
+                  </div>
+                  <div className="p-3 rounded-lg border border-[#E2E8F0] dark:border-[#2A2E39] bg-[#F8FAFC] dark:bg-[#131722] flex items-center justify-between gap-2">
                     <div>
                       <div className="font-semibold text-slate-900 dark:text-white">
                         Environmental Hazards ({state.environmentalEvents.length})
                       </div>
                       <div className="text-slate-500">USGS Earthquakes · NASA EONET · GDACS RSS</div>
                     </div>
-                    <button type="button" onClick={() => changeSection('environmental')} className="text-[#2962FF] font-semibold hover:underline">
+                    <button type="button" onClick={() => changeSection('environmental')} className="text-[#2962FF] font-semibold hover:underline shrink-0">
                       Open Hazard Map -&gt;
                     </button>
                   </div>
@@ -537,6 +554,15 @@ export const AscentEcosystemHub: React.FC<Props> = ({
       {/* SECTIONS 5 & 7: WEATHER & ENVIRONMENTAL */}
       {(section === 'weather' || section === 'environmental') && (
         <AscentWeatherEnv state={state} activeSection={section} onStateChange={applyState} />
+      )}
+
+      {/* SECTION 8: SOUTH AFRICAN CITIES, TOWNSHIPS & GROWTH */}
+      {section === 'local_sa' && (
+        <SaLocalBriefingPanel
+          ascentState={state}
+          onAscentStateChange={applyState}
+          onOpenWeather={() => changeSection('weather')}
+        />
       )}
 
       {/* SECTION 6: GLOBAL INTELLIGENCE */}

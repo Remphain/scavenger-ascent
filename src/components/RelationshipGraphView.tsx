@@ -6,6 +6,7 @@ import { computeGrade, findIndirectBridges } from '../lib/scav.ts';
 interface RelationshipGraphViewProps {
   activeCase: InvestigationCase;
   onSelectEdge?: (edgeId: string) => void;
+  onOpen3D?: () => void;
 }
 
 const STATUS_STROKE: Record<Edge['st'], string> = {
@@ -27,6 +28,7 @@ const TYPE_FILL: Record<Entity['type'], string> = {
 export const RelationshipGraphView: React.FC<RelationshipGraphViewProps> = ({
   activeCase,
   onSelectEdge,
+  onOpen3D,
 }) => {
   const [selectedEntityId, setSelectedEntityId] = useState<string | null>(null);
   const [zoom, setZoom] = useState<number>(1);
@@ -168,6 +170,17 @@ export const RelationshipGraphView: React.FC<RelationshipGraphViewProps> = ({
               <ZoomIn className="w-3.5 h-3.5" />
             </button>
           </div>
+          {onOpen3D && (
+            <button
+              type="button"
+              onClick={onOpen3D}
+              className="px-2.5 py-1 rounded text-xs font-semibold bg-[#2962FF] text-white hover:bg-blue-600 transition-colors whitespace-nowrap inline-flex items-center gap-1"
+              title="Open full interactive 3D relationship network with PBR materials and OrbitControls"
+            >
+              <span>3D View</span>
+              <span className="text-[10px]">→</span>
+            </button>
+          )}
         </div>
       </div>
 

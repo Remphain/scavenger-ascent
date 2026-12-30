@@ -1,0 +1,542 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>SCAVENGER 11.5.0 — Playable Preview (demo data)</title>
+<style>
+  :root{
+    --bg:#040914; --panel:rgba(10,22,40,.86); --line:rgba(34,211,238,.22);
+    --cy:#22d3ee; --cy2:#67e8f9; --am:#f59e0b; --gr:#22c55e; --rd:#ef4444; --pu:#a78bfa;
+    --tx:#e2eefb; --dim:#7f95b2;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:#000;color:var(--tx);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+    -webkit-tap-highlight-color:transparent}
+  .app{max-width:430px;margin:0 auto;min-height:100vh;position:relative;overflow:hidden;
+    background:radial-gradient(650px 420px at 50% 22%, #0d2848 0%, #040914 68%);
+    display:flex;flex-direction:column;padding-bottom:8px}
+
+  /* rail */
+  .rail{display:flex;justify-content:space-between;padding:10px 12px 8px;
+    border-bottom:1px solid var(--line);background:rgba(4,10,22,.78);z-index:10}
+  .dest{display:flex;flex-direction:column;align-items:center;gap:4px;
+    font-size:9.5px;color:var(--dim);cursor:pointer;position:relative;width:19%}
+  .dest .dot{width:10px;height:10px;border-radius:50%;background:#1d2d44;
+    border:1px solid #2f4663;transition:.2s}
+  .dest.on .dot{background:var(--cy);border-color:var(--cy);
+    box-shadow:0 0 9px var(--cy),0 0 20px rgba(34,211,238,.65)}
+  .dest.on{color:var(--tx)}
+  .dest .amb{position:absolute;top:-2px;right:12px;width:7px;height:7px;border-radius:50%;
+    background:var(--am);box-shadow:0 0 7px var(--am);display:none}
+  .dest.hasamb .amb{display:block}
+
+  /* pipeline */
+  .pipewrap{display:none;padding:7px 12px 6px;border-bottom:1px solid var(--line);
+    background:rgba(4,10,22,.55);overflow-x:auto}
+  .pipewrap.show{display:block}
+  .pipe{display:flex;align-items:center;gap:5px;font-size:9px;color:var(--dim);
+    white-space:nowrap}
+  .pnode{display:flex;align-items:center;gap:3px;cursor:pointer}
+  .pdot{width:8px;height:8px;border-radius:50%;border:1px solid #334a66;
+    background:#0e1a2c;flex:0 0 auto}
+  .pdot.done{background:var(--gr);border-color:var(--gr);
+    box-shadow:0 0 6px rgba(34,197,94,.6)}
+  .pdot.now{background:var(--cy);border-color:var(--cy);
+    box-shadow:0 0 9px var(--cy);animation:pulse 1.6s infinite}
+  .pdot.amber{background:var(--am);border-color:var(--am);
+    box-shadow:0 0 8px var(--am)}
+  .pline{width:11px;height:1px;background:rgba(127,149,178,.35);flex:0 0 auto}
+  @keyframes pulse{0%,100%{transform:scale(1);opacity:1}50%{transform:scale(1.35);opacity:.7}}
+
+  /* screens */
+  .screen{display:none;padding:10px 12px 0;flex:1}
+  .screen.active{display:block;animation:fade .22s ease}
+  @keyframes fade{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+
+  h2{margin:2px 0 6px;font-size:19px}
+  .sub{margin:0 0 10px;font-size:12px;color:var(--dim);line-height:1.45}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:13px;
+    padding:11px 12px;margin-bottom:9px}
+  .ct{font-size:10.5px;font-weight:700;color:var(--cy);letter-spacing:.5px;
+    text-transform:uppercase;margin-bottom:7px}
+  .row{display:flex;justify-content:space-between;gap:8px;font-size:11.5px;
+    padding:4px 0;border-bottom:1px dashed rgba(127,149,178,.16);align-items:center}
+  .row:last-child{border-bottom:0}
+  .row span{color:var(--dim)}
+  .row b{text-align:right}
+  .dim{font-size:11px;color:var(--dim);line-height:1.45}
+  .badge{font-size:9px;padding:2px 6px;border-radius:12px;border:1px solid transparent;
+    white-space:nowrap;display:inline-block}
+  .badge.cy{background:rgba(34,211,238,.12);border-color:rgba(34,211,238,.4);color:#8ae9f8}
+  .badge.am{background:rgba(245,158,11,.14);border-color:rgba(245,158,11,.45);color:#f6c26b}
+  .badge.gr{background:rgba(34,197,94,.12);border-color:rgba(34,197,94,.4);color:#86e3ab}
+  .badge.dm{background:rgba(127,149,178,.1);border-color:rgba(127,149,178,.3);color:#9cb0c8}
+  .badge.pu{background:rgba(167,139,250,.14);border-color:rgba(167,139,250,.45);color:#c9b8ff}
+  .badge.rd{background:rgba(239,68,68,.12);border-color:rgba(239,68,68,.45);color:#f3a4a4}
+
+  button{font-family:inherit}
+  .btn{border-radius:9px;padding:7px 11px;font-size:11.5px;cursor:pointer;
+    border:1px solid var(--line);background:rgba(18,32,58,.9);color:var(--tx)}
+  .btn.primary{background:var(--cy);border-color:var(--cy);color:#00151f;font-weight:700}
+  .btn:disabled{opacity:.38;cursor:not-allowed}
+  .btn.small{padding:5px 8px;font-size:10.5px}
+  .btns{display:flex;gap:7px;flex-wrap:wrap;margin-top:8px}
+
+  .tabs{display:flex;gap:6px;margin-bottom:8px}
+  .tabs button{flex:1;border:1px solid var(--line);background:rgba(12,24,44,.7);
+    color:var(--dim);border-radius:16px;padding:6px 6px;font-size:10.5px;cursor:pointer}
+  .tabs button.on{background:var(--cy);color:#00151f;border-color:var(--cy);
+    font-weight:700;box-shadow:0 0 12px rgba(34,211,238,.45)}
+
+  .legend{display:flex;flex-wrap:wrap;gap:5px 10px;font-size:9px;color:var(--dim);
+    padding:6px 2px 2px}
+  .legend i{display:inline-block;width:12px;height:2px;vertical-align:middle;
+    margin-right:3px;border-radius:2px}
+  .ring{display:inline-block;width:8px;height:8px;border-radius:50%;
+    border:1.5px solid;vertical-align:middle;margin-right:3px}
+  .glow{filter:drop-shadow(0 0 5px rgba(34,211,238,.7))}
+  .glow-orange{filter:drop-shadow(0 0 5px rgba(245,158,11,.85))}
+
+  input[type=text],textarea,select{width:100%;margin:5px 0 6px;padding:8px;
+    border-radius:9px;border:1px solid var(--line);background:#0a1424;
+    color:var(--tx);font-size:12px;font-family:inherit;resize:vertical}
+  input[type=range]{width:100%;accent-color:#22d3ee;height:26px}
+  label.ck{display:flex;align-items:center;gap:7px;font-size:11.5px;margin:4px 0;cursor:pointer}
+  .door{display:flex;justify-content:space-between;align-items:center;
+    padding:10px 11px;border:1px solid var(--line);border-radius:12px;
+    margin-bottom:7px;background:rgba(12,24,44,.65);cursor:pointer}
+  .door.on{border-color:var(--cy);box-shadow:0 0 12px rgba(34,211,238,.2)}
+  .door b{font-size:12.5px}
+  .door .dim{font-size:10px}
+  .flagitem{display:flex;justify-content:space-between;gap:8px;align-items:center;
+    padding:7px 0;border-bottom:1px dashed rgba(127,149,178,.16);font-size:11.5px}
+  .flagitem:last-child{border-bottom:0}
+  .flagitem .fire{color:#f6c26b}
+
+  .hud{margin:10px 12px 0;padding:9px 11px;border-radius:13px;background:var(--panel);
+    border:1px solid var(--line)}
+  .toast{position:fixed;left:50%;bottom:16px;transform:translate(-50%,12px);
+    background:#10203a;border:1px solid var(--line);padding:8px 12px;border-radius:9px;
+    font-size:11px;opacity:0;transition:.25s;pointer-events:none;z-index:99;
+    max-width:360px;text-align:center}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+
+  .sheet-back{position:fixed;inset:0;background:rgba(2,6,14,.62);opacity:0;
+    pointer-events:none;transition:.2s;z-index:40}
+  .sheet-back.open{opacity:1;pointer-events:auto}
+  .sheet{position:fixed;left:50%;bottom:0;width:min(430px,100%);max-height:78vh;
+    background:#0b1628;border:1px solid var(--line);border-bottom:0;
+    border-radius:15px 15px 0 0;transform:translate(-50%,105%);transition:transform .22s;
+    z-index:50;display:flex;flex-direction:column;box-shadow:0 -10px 40px rgba(0,0,0,.6)}
+  .sheet.open{transform:translate(-50%,0)}
+  .sh-head{display:flex;justify-content:space-between;gap:8px;padding:11px 13px 8px;
+    border-bottom:1px solid var(--line)}
+  .sh-head h3{margin:4px 0 2px;font-size:14.5px;line-height:1.3}
+  .sh-body{padding:9px 13px 15px;overflow-y:auto}
+  .sec{margin-bottom:9px}
+  .sec h4{margin:0 0 3px;font-size:9.5px;letter-spacing:.5px;text-transform:uppercase;
+    color:var(--cy)}
+  .sec p{margin:0;font-size:11.5px;line-height:1.5}
+  .sec ul{margin:0;padding-left:15px;font-size:11.5px;line-height:1.5}
+  .xbtn{border:1px solid var(--line);background:transparent;color:var(--dim);
+    border-radius:8px;padding:5px 9px;font-size:11px;cursor:pointer;height:30px}
+  .minipipe{display:flex;align-items:center;gap:3px;font-size:8px;color:var(--dim);
+    overflow-x:auto;white-space:nowrap;padding:5px 0}
+  @media (prefers-reduced-motion: reduce){
+    *{animation:none!important;transition:none!important}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- top destinations -->
+  <div class="rail" id="rail">
+    <div class="dest on" data-d="investigate"><span class="dot"></span>Investigate</div>
+    <div class="dest" data-d="report"><span class="dot"></span>Report</div>
+    <div class="dest" data-d="education"><span class="dot"></span>Education</div>
+    <div class="dest" data-d="tools"><span class="dot"></span>Tools</div>
+    <div class="dest hasamb" data-d="settings"><span class="dot"></span>Settings<span class="amb"></span></div>
+  </div>
+
+  <!-- pipeline (only in Investigate) -->
+  <div class="pipewrap show" id="pipewrap">
+    <div class="pipe" id="pipe">
+      <div class="pnode" data-reason="Claims: 2 claims split — 1 fact, 1 opinion."><span class="pdot done"></span>Claims</div><span class="pline"></span>
+      <div class="pnode" data-reason="Origin: both claims trace to one press briefing plus one primary document."><span class="pdot done"></span>Origin</div><span class="pline"></span>
+      <div class="pnode" data-reason="You are here. Independence: 1 claim has a single origin root — flag raised."><span class="pdot now"></span>Independence</div><span class="pline"></span>
+      <div class="pnode" data-reason="Timing flag: 4 similar statements appeared within 48 hours. Shown next to the competing story — not proof of coordination."><span class="pdot amber"></span>Timing</div><span class="pline"></span>
+      <div class="pnode" data-reason="Drivers: not reached yet."><span class="pdot"></span>Drivers</div><span class="pline"></span>
+      <div class="pnode" data-reason="Grade: blocked until competing story is written."><span class="pdot"></span>Grade</div><span class="pline"></span>
+      <div class="pnode" data-reason="Competing story: not written yet."><span class="pdot"></span>Story</div><span class="pline"></span>
+      <div class="pnode" data-reason="Critique: runs after the Evidence Line."><span class="pdot"></span>Critique</div>
+    </div>
+  </div>
+
+  <!-- screens -->
+  <section id="s-investigate" class="screen active">
+    <div class="tabs">
+      <button class="on" data-t="evid">Evidence Line</button>
+      <button data-t="globe">🌍 Globe</button>
+      <button data-t="cube">🗺 Space-Time</button>
+    </div>
+
+    <!-- Evidence Line -->
+    <div id="v-evid">
+      <h2>Evidence Line</h2>
+      <p class="sub">Every output is a flag, never a verdict. Demo data.</p>
+
+      <div class="card">
+        <div class="ct">Step 0 — actors / sides</div>
+        <div class="dim">Claimants · officials · media · funders · public — all sides listed before any driver panel.</div>
+      </div>
+
+      <div class="card">
+        <div class="ct">Claim A — “The scheme was announced secretly”</div>
+        <div class="dim" style="margin-bottom:6px">Opinion · appeared Jan 08 · Geneva hub</div>
+        <div class="row"><span>Sources / distinct roots</span><b>4 articles → 1 root</b></div>
+        <div class="row"><span>Independence</span><span><span class="badge am">SINGLE SOURCE FLAG</span></span></div>
+        <div class="dim" style="margin:6px 0">Root-trace: 4 articles → 1 press-office statement. One root only.</div>
+
+        <div class="dim" style="margin-top:6px">Competing story (required before any grade is shown)</div>
+        <textarea id="compA" rows="2" placeholder="Write the strongest other explanation…"></textarea>
+
+        <div class="btns">
+          <button class="btn small" id="gradeSup" disabled>Supported</button>
+          <button class="btn small" id="gradeDis" disabled>Disputed</button>
+          <button class="btn small" id="gradeUnp" disabled>Unproven</button>
+        </div>
+        <div class="dim" id="gradeMsg" style="margin-top:6px">Blocked: write the competing story first. “Supported” also needs at least 2 distinct roots — this claim has 1.</div>
+        <div id="gradeOut" style="margin-top:6px"></div>
+      </div>
+
+      <div class="card">
+        <div class="ct">Claim B — “Contract was signed early”</div>
+        <div class="row"><span>Sources / distinct roots</span><b>3 → 3 roots</b></div>
+        <div class="row"><span>Grade</span><span><span class="badge gr">SUPPORTED (MULTIPLE ROOTS)</span></span></div>
+        <div class="dim" style="margin-top:5px">Reason: three separate origins agree; no contradicting root found yet.</div>
+      </div>
+
+      <div class="card">
+        <div class="ct">Hidden Drivers — Claim A · driver: Money</div>
+        <div class="dim">A driver is a hypothesis until evidence supports it. Never “the reason”.</div>
+        <div class="dim" style="margin-top:6px">Would confirm</div>
+        <input type="text" id="dConf" placeholder="What evidence would confirm this driver?" />
+        <div class="dim">Would rule out</div>
+        <input type="text" id="dRule" placeholder="What evidence would rule it out?" />
+        <div class="dim">Innocent explanation (same detail)</div>
+        <input type="text" id="dInn" placeholder="Plain innocent explanation…" />
+        <div class="btns">
+          <button class="btn small" id="dBtn" disabled>Label “possible driver”</button>
+        </div>
+        <div id="dOut" class="dim" style="margin-top:6px">Button unlocks only when all three fields have content.</div>
+      </div>
+    </div>
+
+    <!-- Globe -->
+    <div id="v-globe" style="display:none">
+      <svg id="globeSvg" viewBox="0 0 380 380" aria-label="Globe">
+        <defs>
+          <radialGradient id="ocean" cx="45%" cy="40%" r="60%">
+            <stop offset="0%" stop-color="#0f3b66"/>
+            <stop offset="55%" stop-color="#071c36"/>
+            <stop offset="100%" stop-color="#030914"/>
+          </radialGradient>
+          <radialGradient id="halo" cx="50%" cy="50%" r="50%">
+            <stop offset="65%" stop-color="rgba(34,211,238,0)"/>
+            <stop offset="88%" stop-color="rgba(34,211,238,.22)"/>
+            <stop offset="100%" stop-color="rgba(34,211,238,0)"/>
+          </radialGradient>
+        </defs>
+        <circle cx="190" cy="190" r="176" fill="url(#halo)"/>
+        <circle cx="190" cy="190" r="142" fill="url(#ocean)" stroke="#22d3ee" stroke-width="1.2" opacity=".9"/>
+        <g stroke="rgba(34,211,238,.18)" fill="none" stroke-width=".8">
+          <ellipse cx="190" cy="190" rx="142" ry="42"/>
+          <ellipse cx="190" cy="190" rx="142" ry="88"/>
+          <ellipse cx="190" cy="190" rx="42" ry="142"/>
+          <ellipse cx="190" cy="190" rx="88" ry="142"/>
+          <line x1="48" y1="190" x2="332" y2="190"/>
+        </g>
+        <g fill="#67e8f9" opacity=".75">
+          <circle cx="120" cy="120" r="1.4"/><circle cx="132" cy="108" r="1.2"/>
+          <circle cx="145" cy="122" r="1.5"/><circle cx="110" cy="140" r="1.3"/>
+          <circle cx="155" cy="145" r="1.4"/><circle cx="170" cy="118" r="1.2"/>
+          <circle cx="235" cy="135" r="1.4"/><circle cx="250" cy="150" r="1.5"/>
+          <circle cx="220" cy="165" r="1.3"/><circle cx="265" cy="170" r="1.2"/>
+          <circle cx="150" cy="225" r="1.4"/><circle cx="165" cy="245" r="1.3"/>
+          <circle cx="135" cy="255" r="1.2"/><circle cx="245" cy="230" r="1.5"/>
+          <circle cx="260" cy="245" r="1.2"/><circle cx="215" cy="210" r="1.2"/>
+        </g>
+        <g id="globeWorld"></g>
+      </svg>
+      <div class="legend">
+        <span><i style="background:#f59e0b"></i>same origin</span>
+        <span><i style="background:#22d3ee"></i>time sequence</span>
+        <span><i style="background:#22d3ee;opacity:.55;border-top:2px dashed #22d3ee;height:0"></i>unverified link</span>
+        <span><i style="background:#a78bfa"></i>shared actor/org</span>
+        <span><span class="ring" style="border-color:#f59e0b"></span>single-source flag</span>
+        <span><span class="ring" style="border-color:#22c55e"></span>supported</span>
+      </div>
+      <button class="btn small" style="margin-top:6px" onclick="openSheet('n1')">⚠ Cluster: 4 sources → 1 origin root — check independence</button>
+      <div class="dim" style="margin-top:6px">Tap any glowing dot to see why it glows.</div>
+    </div>
+
+    <!-- Space-Time -->
+    <div id="v-cube" style="display:none">
+      <svg id="cubeSvg" viewBox="0 0 380 340" aria-label="Space-time">
+        <g stroke="rgba(127,149,178,.16)" stroke-width=".7">
+          <line x1="26" y1="214" x2="318" y2="214"/>
+          <line x1="26" y1="183" x2="318" y2="183"/>
+          <line x1="26" y1="152" x2="318" y2="152"/>
+          <line x1="26" y1="121" x2="318" y2="121"/>
+          <line x1="26" y1="90" x2="318" y2="90"/>
+          <line x1="26" y1="59" x2="318" y2="59"/>
+        </g>
+        <g fill="#7f95b2" font-size="8">
+          <text x="4" y="217">Jan 08</text>
+          <text x="4" y="186">Jan 12</text>
+          <text x="4" y="155">Jan 18</text>
+          <text x="4" y="124">Jan 20</text>
+          <text x="4" y="93">Jan 24</text>
+          <text x="4" y="62">Jan 28</text>
+        </g>
+        <g stroke="rgba(127,149,178,.2)" stroke-width=".7">
+          <line x1="70" y1="30" x2="70" y2="236"/>
+          <line x1="115" y1="30" x2="115" y2="236"/>
+          <line x1="160" y1="30" x2="160" y2="236"/>
+          <line x1="205" y1="30" x2="205" y2="236"/>
+          <line x1="250" y1="30" x2="250" y2="236"/>
+          <line x1="295" y1="30" x2="295" y2="236"/>
+        </g>
+        <polygon points="28,248 268,236 356,292 106,318" fill="#12303f"
+          stroke="#22d3ee" stroke-width="1" opacity=".92"/>
+        <g fill="none" stroke="rgba(103,232,249,.28)" stroke-width=".8">
+          <path d="M75 270 Q160 252 235 268 T325 292"/>
+          <path d="M95 288 Q175 272 250 284"/>
+        </g>
+        <polygon points="100,274 190,264 222,294 132,304"
+          fill="rgba(245,158,11,.12)" stroke="#f59e0b" stroke-width="1" stroke-dasharray="4 3"/>
+        <text x="108" y="316" fill="#f8c56b" font-size="8">Sensor Alert Zone</text>
+        <g id="cubeWorld"></g>
+      </svg>
+      <div class="card" style="margin-top:6px">
+        <div class="row"><span>Date</span><b id="cubeDate">Jan 18</b></div>
+        <input id="scrub" type="range" min="0" max="5" value="2" step="1" />
+        <div class="dim" id="cubeReadout"></div>
+        <div class="dim" style="margin-top:5px">Path = order of appearance only — not proof of coordination.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Report -->
+  <section id="s-report" class="screen">
+    <h2>Report</h2>
+    <p class="sub">Overview and written report. Globe lives under Investigate.</p>
+    <div class="card">
+      <div class="row"><span>Investigations</span><b>1 active · 0 archived · 1 open</b></div>
+      <div class="row"><span>Claims graded</span><b>2 of 2</b></div>
+      <div class="row"><span>Flags raised</span><b>2</b></div>
+    </div>
+    <div class="card">
+      <div class="ct">Draft report (plain words)</div>
+      <p class="dim" style="margin:0">Claim A is disputed: four articles trace to one origin root, and the competing explanation has not been ruled out. Claim B is supported by three independent origin roots. Nothing here is a verdict — check the flagged items.</p>
+    </div>
+  </section>
+
+  <!-- Education -->
+  <section id="s-education" class="screen">
+    <h2>Education</h2>
+    <p class="sub">Three doors — no locks, any order, any time. Andre is shared across all three.</p>
+
+    <div class="door on" data-door="school">
+      <div><b>School (Gr 1–12)</b><div class="dim">Gentler pacing · age-gated</div></div>
+      <span class="badge cy">open</span>
+    </div>
+    <div class="door" data-door="uni">
+      <div><b>University &amp; College</b><div class="dim">Assessed-work boundary on</div></div>
+      <span class="badge cy">open</span>
+    </div>
+    <div class="door" data-door="life">
+      <div><b>Lifelong Learning</b><div class="dim">Self-paced · any topic</div></div>
+      <span class="badge cy">open</span>
+    </div>
+    <div class="card dim" id="doorOut">School door: short steps and plain words.</div>
+    <div class="card">
+      <div class="ct">Is this for marks?</div>
+      <label class="ck"><input type="radio" name="ass" value="yes"> Yes</label>
+      <label class="ck"><input type="radio" name="ass" value="no"> No</label>
+      <label class="ck"><input type="radio" name="ass" value="unsure"> Not sure</label>
+      <div class="dim" id="assOut"></div>
+      <div class="btns"><button class="btn small" id="andrePlan">Ask Andre for a plan</button></div>
+      <div class="dim" id="planOut" style="margin-top:6px"></div>
+    </div>
+  </section>
+
+  <section id="s-tools" class="screen">
+    <h2>Tea Room</h2>
+    <p class="sub">Type a claim to see what needs checking.</p>
+    <div class="card">
+      <textarea id="teaText" rows="3" placeholder="Type a claim…"></textarea>
+      <button class="btn primary" id="teaBtn">Check</button>
+      <div id="teaFlags"></div>
+    </div>
+    <div class="card"><div class="ct">Saved to Evidence</div><div id="teaSaved" class="dim">Nothing saved yet.</div></div>
+  </section>
+
+  <section id="s-settings" class="screen">
+    <h2>Settings</h2>
+    <div class="card"><div class="ct">Look for upgrades</div>
+      <button class="btn small" id="lookBtn">Look</button>
+      <div class="dim" id="lookOut" style="margin-top:6px"></div></div>
+    <div class="card"><div class="ct">Upgrade Centre — 1 proposal waiting (demo)</div>
+      <div class="btns"><button class="btn small primary" id="apprBtn">Approve</button><button class="btn small" id="rejBtn">Reject</button></div>
+      <div id="apprOut" style="margin-top:6px"></div></div>
+  </section>
+</div>
+
+<div class="sheet-back" id="back"></div>
+<div class="sheet" id="sheet">
+  <div class="sh-head"><h3 id="shTitle"></h3><button class="xbtn" id="shClose">Close</button></div>
+  <div class="sh-body sec"><p id="shBody"></p></div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  function $(id){ return document.getElementById(id); }
+  function all(q, f){ document.querySelectorAll(q).forEach(f); }
+  var timer;
+  function toast(m){ var t=$('toast'); t.textContent=m; t.classList.add('show');
+    clearTimeout(timer); timer=setTimeout(function(){ t.classList.remove('show'); },2600); }
+
+  var NODES={
+    n1:{x:135,y:130,cx:90,d:0,c:'#f59e0b',t:'Claim A',w:'Four articles trace to one origin: single-source flag.'},
+    n2:{x:245,y:150,cx:170,d:2,c:'#22c55e',t:'Claim B',w:'Three separate origins agree: supported.'},
+    n3:{x:180,y:235,cx:260,d:4,c:'#22d3ee',t:'Primary document',w:'The document the briefing refers to. The link is not yet verified.'}
+  };
+  window.openSheet=function(k){ var n=NODES[k]; $('shTitle').textContent=n.t; $('shBody').textContent=n.w;
+    $('sheet').classList.add('open'); $('back').classList.add('open'); };
+  function shut(){ $('sheet').classList.remove('open'); $('back').classList.remove('open'); }
+  $('shClose').onclick=shut; $('back').onclick=shut;
+
+  function dot(k,x,y){ var n=NODES[k];
+    return '<circle class="glow" data-n="'+k+'" cx="'+x+'" cy="'+y+'" r="9" fill="'+n.c+'" style="cursor:pointer"/>'; }
+  function wire(el){ el.querySelectorAll('[data-n]').forEach(function(c){ c.onclick=function(){ openSheet(c.dataset.n); }; }); }
+  function renderGlobe(){
+    var g=$('globeWorld');
+    g.innerHTML='<path d="M135 130 Q190 90 245 150" fill="none" stroke="#22d3ee"/>'+
+      '<path d="M135 130 Q130 200 180 235" fill="none" stroke="#22d3ee" stroke-dasharray="5 4"/>'+
+      Object.keys(NODES).map(function(k){ return dot(k,NODES[k].x,NODES[k].y); }).join('');
+    wire(g);
+  }
+  var DATES=['Jan 08','Jan 12','Jan 18','Jan 20','Jan 24','Jan 28'];
+  function renderCube(i){
+    var g=$('cubeWorld'), seen=Object.keys(NODES).filter(function(k){ return NODES[k].d<=i; });
+    var y=function(k){ return 214-NODES[k].d*31; };
+    g.innerHTML='<polyline fill="none" stroke="#22d3ee" points="'+
+      seen.map(function(k){ return NODES[k].cx+','+y(k); }).join(' ')+'"/>'+
+      seen.map(function(k){ return dot(k,NODES[k].cx,y(k)); }).join('');
+    wire(g);
+    $('cubeDate').textContent=DATES[i];
+    $('cubeReadout').textContent='Seen so far: '+seen.map(function(k){ return NODES[k].t; }).join(', ');
+  }
+  $('scrub').addEventListener('input',function(){ renderCube(+this.value); });
+
+  all('.dest',function(d){ d.addEventListener('click',function(){
+    all('.dest',function(x){ x.classList.toggle('on',x===d); });
+    all('.screen',function(x){ x.classList.toggle('active',x.id==='s-'+d.dataset.d); });
+    $('pipewrap').classList.toggle('show',d.dataset.d==='investigate');
+  }); });
+  all('.tabs button',function(b){ b.addEventListener('click',function(){
+    all('.tabs button',function(x){ x.classList.toggle('on',x===b); });
+    ['evid','globe','cube'].forEach(function(v){ $('v-'+v).style.display=v===b.dataset.t?'':'none'; });
+  }); });
+  all('.pnode',function(p){ p.addEventListener('click',function(){ toast(p.dataset.reason); }); });
+
+  $('compA').addEventListener('input',function(){
+    var ok=!!this.value.trim();
+    $('gradeDis').disabled=$('gradeUnp').disabled=!ok;
+    if(!ok) $('gradeOut').innerHTML='';
+    $('gradeMsg').textContent=ok?'“Supported” stays locked: it needs at least 2 distinct roots, and this claim has 1.':'Blocked: write the competing story first.';
+  });
+  ['gradeDis','gradeUnp'].forEach(function(id){ $(id).addEventListener('click',function(){
+    $('gradeOut').innerHTML='<span class="badge am">'+this.textContent.toUpperCase()+'</span>'; }); });
+  ['dConf','dRule','dInn'].forEach(function(id){ $(id).addEventListener('input',function(){
+    $('dBtn').disabled=!['dConf','dRule','dInn'].every(function(i){ return $(i).value.trim(); }); }); });
+  $('dBtn').addEventListener('click',function(){ $('dOut').textContent='Labelled “possible driver” (a hypothesis, not a finding).'; });
+
+  var DOORS={school:'School door: short steps and plain words.',uni:'University door: help with learning, not writing your submission.',life:'Lifelong door: pick any topic and go at your own pace.'};
+  all('.door',function(d){ d.addEventListener('click',function(){
+    all('.door',function(x){ x.classList.toggle('on',x===d); });
+    $('doorOut').textContent=DOORS[d.dataset.door];
+  }); });
+
+  all('input[name=ass]',function(r)
+      {
+    r.addEventListener('change', function(){
+      var v = document.querySelector('input[name=ass]:checked').value;
+      var out = $('assOut');
+      if(v === 'yes' || v === 'unsure'){
+        out.innerHTML = '<span class="badge am">BOUNDARY ON</span> I will explain the concept and method, give a worked example on a DIFFERENT problem, and question your draft. I will not write the submission. Output labelled “for learning — not for submission”.';
+      } else {
+        out.textContent = 'I can walk through it with you step by step — you do the work.';
+      }
+    });
+  });
+  $('andrePlan').addEventListener('click', function(){
+    $('planOut').innerHTML = 'Plan: 1) split the question into claims 2) trace origins 3) count independent roots 4) check timing 5) who benefits 6) grade (flag) 7) competing story. <span class="badge cy">GO</span> <span class="badge dm">EDIT</span> <span class="badge dm">STOP</span> <div class="dim">(Demo — nothing runs.)</div>';
+    toast('Plan shown — Go / Edit / Stop. (Demo)');
+  });
+
+  /* ---------- Tea Room ---------- */
+  function checkTea(){
+    var text = $('teaText').value.trim();
+    if(!text){ toast('Type a claim first.'); return; }
+    var flags = [];
+    if(/\b(always|never|everyone|nobody|100%|guaranteed|proven|definitely)\b/i.test(text))
+      flags.push({ lvl:'pants', text:'Absolute wording — often a sign a claim needs checking.' });
+    if(/\b(sources say|experts say|people say|they say|it is known)\b/i.test(text))
+      flags.push({ lvl:'flag', text:'Vague attribution — ask who said it and where.' });
+    if(/\b\d+(\.\d+)?\s*(%|percent|million|billion|thousand)\b/i.test(text))
+      flags.push({ lvl:'flag', text:'A number was stated — check the source of the figure.' });
+    if(!flags.length) flags.push({ lvl:'flag', text:'No obvious pattern — still a flag to check, not a pass.' });
+    $('teaFlags').innerHTML = flags.map(function(f, i){
+      return '<div class="flagitem"><span>' + (f.lvl === 'pants' ? '<span class="fire">🔥 Pants on fire?</span> ' : 'Flag: ') + f.text + '</span>' +
+        '<button class="btn small" data-save="' + i + '">Save to Evidence</button></div>';
+    }).join('');
+    window.__lastTea = flags;
+    $('teaFlags').querySelectorAll('[data-save]').forEach(function(b){
+      b.addEventListener('click', function(){
+        var f = window.__lastTea[parseInt(b.dataset.save, 10)];
+        var saved = $('teaSaved');
+        if(saved.textContent.indexOf('Nothing saved') === 0) saved.innerHTML = '';
+        saved.innerHTML += '<div class="flagitem"><span>' + f.text + '</span><span class="badge gr">saved</span></div>';
+        toast('Saved as flag to Evidence (demo).');
+      });
+    });
+  }
+  $('teaBtn').addEventListener('click', checkTea);
+
+  /* ---------- Settings ---------- */
+  $('lookBtn').addEventListener('click', function(){
+    $('lookOut').innerHTML = 'Demo only — no network call made. In the real app this queries arXiv/PubMed with the responsibility rule, marks what was verified and what was not-checked, and writes a proposal to the Upgrade Centre.';
+    toast('Demo: no network call made.');
+  });
+  $('apprBtn').addEventListener('click', function(){
+    $('apprOut').innerHTML = '<span class="badge gr">APPROVED (demo)</span> <span class="dim">Only the Playbook change would install; code changes go to the builder.</span>';
+    toast('Demo only — nothing installed.');
+  });
+  $('rejBtn').addEventListener('click', function(){
+    $('apprOut').innerHTML = '<span class="badge dm">REJECTED (demo)</span> <span class="dim">Rejection reasons stay visible for the next loop.</span>';
+    toast('Demo only.');
+  });
+
+  /* ---------- init ---------- */
+  renderGlobe();
+  renderCube(2);
+})();
+</script>
+</body>
+</html>

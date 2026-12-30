@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  BookOpen,
+  CheckCircle2,
   FileText,
   Mic,
   MicOff,
@@ -10,8 +12,10 @@ import {
   Upload,
 } from 'lucide-react';
 import type { InvestigationCase, TabKey } from '../types/investigation';
-import { analyzeAudioApi } from '../lib/api';
+import { analyzeAudioApi, extractInterviewCluesApi } from '../lib/api';
 import { emitModuleBusEvent, WIT_HANDOFF_CLAIM_KEY } from '../lib/selfLearningEngine';
+import { getSelectedLibraryCountryCode, saveTextToLibrary } from '../lib/libraryStore';
+import { norm } from '../lib/scav';
 
 interface AudioSession {
   id: string;
@@ -42,6 +46,7 @@ export const AudioIntelligenceTab: React.FC<AudioIntelligenceTabProps> = ({
   const [recordedAudioUrl, setRecordedAudioUrl] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [micNote, setMicNote] = useState<string | null>(null);
+  const [savedLibraryMsg, setSavedLibraryMsg] = useState<Record<string, string>>({});
 
   const [audioSessions, setAudioSessions] = useState<AudioSession[]>(
     () => (activeCase as any).audioSessions || []
@@ -443,7 +448,12 @@ export const AudioIntelligenceTab: React.FC<AudioIntelligenceTabProps> = ({
                 </div>
 
                 {session.audioUrl && (
-                  <audio controls src={session.audioUrl} className="w-full h-9" />
+                  <div className="space-y-1">
+                    <audio controls src={session.audioUrl} className="w-full h-9" />
+                    <p className="text-[11px] text-stone-500 dark:text-zinc-400">
+                      Live audio playback stays active until you leave or refresh; save the written transcript to your Library below to keep a permanent copy.
+                    </p>
+                  </div>
                 )}
 
                 <div className="p-3.5 bg-stone-50 dark:bg-zinc-800 rounded-md text-xs text-stone-700 dark:text-zinc-300 font-mono whitespace-pre-wrap">
@@ -483,6 +493,43 @@ export const AudioIntelligenceTab: React.FC<AudioIntelligenceTabProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-stone-100 dark:border-zinc-800 text-xs">
+                  {savedLibraryMsg[session.id] && (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-emerald-700 dark:text-emerald-400 font-medium mr-auto">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {savedLibraryMsg[session.id]}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const cc = getSelectedLibraryCountryCode();
+                      const lines = [
+                        `Audio & Transcript Note: ${session.title}`,
+                        `Recorded: ${new Date(session.recordedAt).toLocaleString()}`,
+                        `Case: ${activeCase.title}`,
+                        '',
+                        'Transcript:',
+                        session.transcript,
+                        '',
+                        ...(session.detectedClaims.length
+                          ? ['Detected Claims:', ...session.detectedClaims.map((c, i) => `${i + 1}. ${c}`), '']
+                          : []),
+                        ...(session.inconsistencies.length
+                          ? ['Cross-Checked Inconsistencies:', ...session.inconsistencies.map((c, i) => `${i + 1}. ${c}`)]
+                          : []),
+                      ].join('\n');
+                      const safe = session.title.replace(/[^a-z0-9 _-]+/gi, '').trim() || session.id;
+                      const ok = await saveTextToLibrary(`Transcript — ${safe}.txt`, lines, cc);
+                      setSavedLibraryMsg((prev) => ({
+                        ...prev,
+                        [session.id]: ok ? 'Saved transcript to Library.' : 'Already saved in Library.',
+                      }));
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 border border-stone-300 dark:border-zinc-700 rounded hover:bg-stone-50 dark:hover:bg-zinc-800 font-medium whitespace-nowrap"
+                  >
+                    <BookOpen className="w-3.5 h-3.5" />
+                    Save to Library
+                  </button>
                   {(session.detectedClaims[0] || session.inconsistencies[0]) && (
                     <button
                       type="button"
@@ -496,15 +543,55 @@ export const AudioIntelligenceTab: React.FC<AudioIntelligenceTabProps> = ({
                           toModule: 'wit_engine',
                           kind: 'audio.analyzed',
                           caseId: activeCase.id,
-                          summary: `Routed spoken claim from "${session.title}" into WIT Engine for factual check.`,
+                          summary: `Routed spoken claim from "${session.title}" into Tea Room (Claim Checker).`,
                         });
-                        onNavigate?.('wit');
+                        onNavigate?.('tea_room');
                       }}
                       className="px-2.5 py-1 border border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-300 rounded hover:bg-amber-50 dark:hover:bg-amber-950/30 font-medium whitespace-nowrap"
                     >
-                      Verify Lead Claim in WIT Engine →
+                      Check Lead Claim in Tea Room →
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      try {
+                        const res = await extractInterviewCluesApi({
+                          text: session.transcript,
+                          sourceTitle: session.title,
+                          date: session.recordedAt.slice(0, 10),
+                        });
+                        onUpdateCase((c) => {
+                          const existing = new Set(
+                            (c.interviewClues || []).map((cl) => norm(cl.exactWording).slice(0, 120))
+                          );
+                          const fresh = res.clues.filter(
+                            (cl) => !existing.has(norm(cl.exactWording).slice(0, 120))
+                          );
+                          return {
+                            ...c,
+                            interviewClues: [...fresh, ...(c.interviewClues || [])],
+                            audit: [
+                              {
+                                at: new Date().toISOString(),
+                                s: `[Audio -> Interview Clues] Extracted ${fresh.length} verbatim research lead(s) from "${session.title}".`,
+                              },
+                              ...c.audit,
+                            ],
+                          };
+                        });
+                        setSavedLibraryMsg((prev) => ({
+                          ...prev,
+                          [session.id]: `Extracted ${res.clues.length} verbatim research lead(s) into Overview / Staging.`,
+                        }));
+                      } catch (err: any) {
+                        setErrorMsg(err?.message || 'Could not extract clues from session.');
+                      }
+                    }}
+                    className="px-2.5 py-1 border border-blue-300 dark:border-blue-800 text-blue-700 dark:text-blue-300 rounded hover:bg-blue-50 dark:hover:bg-blue-950/30 font-medium whitespace-nowrap min-h-[34px]"
+                  >
+                    Extract Clues to Staging
+                  </button>
                   <button
                     type="button"
                     onClick={() => {
@@ -520,7 +607,7 @@ export const AudioIntelligenceTab: React.FC<AudioIntelligenceTabProps> = ({
                       }));
                       onNavigate?.('audit');
                     }}
-                    className="px-2.5 py-1 border border-stone-300 dark:border-zinc-700 rounded hover:bg-stone-50 dark:hover:bg-zinc-800 font-medium whitespace-nowrap"
+                    className="px-2.5 py-1 border border-stone-300 dark:border-zinc-700 rounded hover:bg-stone-50 dark:hover:bg-zinc-800 font-medium whitespace-nowrap min-h-[34px]"
                   >
                     Flag to Evidence Audit
                   </button>

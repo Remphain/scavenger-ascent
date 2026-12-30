@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowDownRight,
@@ -11,6 +11,7 @@ import {
   Copy,
   Download,
   FileSpreadsheet,
+  MapPin,
   Minus,
   Plus,
   RotateCcw,
@@ -47,8 +48,10 @@ import {
   type RetailPeriodInput,
   type RetailPeriodRecord,
 } from '../lib/businessRetailEngine.ts';
+import { getSelectedLibraryCountryCode, saveTextToLibrary } from '../lib/libraryStore.ts';
+import { SaLocalBriefingPanel } from './SaLocalBriefingPanel.tsx';
 
-type RetailSubTab = 'overview' | 'records' | 'diagnosis' | 'planner' | 'methodology';
+type RetailSubTab = 'overview' | 'sa_local' | 'records' | 'diagnosis' | 'planner' | 'methodology';
 
 export interface BusinessRetailIntelligenceTabProps {
   onRecordAuditNote?: (note: string) => void;
@@ -92,6 +95,16 @@ export const BusinessRetailIntelligenceTab: React.FC<BusinessRetailIntelligenceT
   const [editingRecordId, setEditingRecordId] = useState<string | null>(null);
   const [compareIds, setCompareIds] = useState<[string, string]>(['', '']);
   const [copiedDiag, setCopiedDiag] = useState(false);
+
+  useEffect(() => {
+    const syncState = () => setState(loadBusinessState());
+    window.addEventListener('scav-full-backup-restored', syncState);
+    window.addEventListener('scav-business-updated', syncState);
+    return () => {
+      window.removeEventListener('scav-full-backup-restored', syncState);
+      window.removeEventListener('scav-business-updated', syncState);
+    };
+  }, []);
 
   // Planner form states
   const [benchMetric, setBenchMetric] = useState('');
@@ -442,7 +455,29 @@ export const BusinessRetailIntelligenceTab: React.FC<BusinessRetailIntelligenceT
               is flagged, never invented.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 print:hidden">
+            <button
+              type="button"
+              onClick={async () => {
+                const md = formatDiagnosisMarkdown(state);
+                const cc = getSelectedLibraryCountryCode();
+                const stamp = new Date().toISOString().slice(0, 10);
+                const bizName = (state.profile.name || 'Business Checkup')
+                  .replace(/[^a-z0-9 _-]+/gi, '')
+                  .trim();
+                const ok = await saveTextToLibrary(`Business — ${bizName} (${stamp}).md`, md, cc);
+                setNotice({
+                  kind: 'ok',
+                  text: ok
+                    ? 'Business checkup saved to your Library (Other folder).'
+                    : 'Today’s business checkup is already saved in your Library.',
+                });
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-stone-100 dark:hover:bg-zinc-800"
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              Save to Library
+            </button>
             <button
               type="button"
               onClick={handleExportJson}
@@ -527,6 +562,7 @@ export const BusinessRetailIntelligenceTab: React.FC<BusinessRetailIntelligenceT
         {(
           [
             { key: 'overview', label: 'KPI Calculator & Profile', icon: Store },
+            { key: 'sa_local', label: 'SA Cities, Townships & Growth', icon: MapPin },
             { key: 'records', label: `Saved Records & Compare (${state.records.length})`, icon: BarChart3 },
             { key: 'diagnosis', label: `Guided Diagnosis (${answeredStepsCount}/${DIAGNOSIS_STEPS.length})`, icon: ClipboardCheck },
             { key: 'planner', label: 'Measurement Planner', icon: Target },
@@ -552,6 +588,11 @@ export const BusinessRetailIntelligenceTab: React.FC<BusinessRetailIntelligenceT
           );
         })}
       </div>
+
+      {/* 1.5 SOUTH AFRICAN CITIES, TOWNSHIPS & GROWTH INTELLIGENCE */}
+      {subTab === 'sa_local' && (
+        <SaLocalBriefingPanel compact onRecordAuditNote={onRecordAuditNote} />
+      )}
 
       {/* 1. OVERVIEW: PROFILE + LIVE KPI CALCULATOR */}
       {subTab === 'overview' && (

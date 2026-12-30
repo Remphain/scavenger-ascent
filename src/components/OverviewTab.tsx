@@ -15,6 +15,7 @@ import {
   Pencil,
   Play,
   RotateCcw,
+  Scale,
   Search,
   Sparkles,
   Square,
@@ -28,6 +29,10 @@ import type {
 import { analyzeResumptionState, statusLabel } from '../lib/caseLifecycle.ts';
 import { computeGrade, uid } from '../lib/scav.ts';
 import {
+  detectSqueezeThroughTriggers,
+  runSqueezeThroughInvestigation,
+} from '../lib/squeezeThroughEngine.ts';
+import {
   DEFAULT_PANEL_ORDER,
   PANEL_LABELS,
   type DashboardPanelId,
@@ -37,6 +42,7 @@ import { AiRouterPanel } from './AiRouterPanel.tsx';
 import { CaseProgressWidget } from './CaseProgressWidget.tsx';
 import { ModularPanel } from './ModularPanel.tsx';
 import { NarrativeInterviewWizard } from './NarrativeInterviewWizard.tsx';
+import { StagingAndCluesPanel } from './StagingAndCluesPanel.tsx';
 import { ErrorBoundary } from './ErrorBoundary.tsx';
 
 interface OverviewTabProps {
@@ -165,6 +171,15 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
   ]);
 
   const resumption = analyzeResumptionState(activeCase);
+  const squeezeTriggers = React.useMemo(
+    () => detectSqueezeThroughTriggers(activeCase),
+    [activeCase]
+  );
+  const squeezeState = React.useMemo(() => {
+    if (activeCase.squeezeAnalysis) return activeCase.squeezeAnalysis;
+    if (squeezeTriggers.detected) return runSqueezeThroughInvestigation(activeCase, 'auto');
+    return null;
+  }, [activeCase, squeezeTriggers.detected]);
 
   const unextractedCount = activeCase.docs.filter((d) => !d.extracted).length;
   const contestedCount = activeCase.edges.filter((e) => e.st === 'contested').length;
@@ -239,9 +254,38 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
         Boolean(orch) &&
         (orch?.status === 'paused' || orch?.status === 'error' || orch?.status === 'preliminary');
 
+      const noKeyConfigured =
+        Boolean(aiRouterSnapshot) &&
+        !aiRouterSnapshot!.providers.some((p) => p.health.keyConfigured);
+      const searchErrorsText = activeCase.searches
+        .slice(0, 4)
+        .flatMap((s) => s.errors || [])
+        .join(' | ');
+      const missingKeyText =
+        orch?.missingKeyNotice ||
+        (/no eligible|no.*key|missing.*key|api key/i.test(searchErrorsText)
+          ? 'No search / AI key configured — Grounded Search and AI synthesis are disabled. SCAVENGER will not invent a smooth story; only keyless public records (if online) are shown.'
+          : noKeyConfigured
+          ? 'No search / AI key is configured yet. SCAVENGER will not generate an AI story and will only run keyless public database searches (Wikipedia, OpenAlex, Crossref, GDELT, Federal Register, FEC, LDA, FARA).'
+          : null);
+
       return (
         <div className="space-y-3.5">
+          {missingKeyText && (
+            <div
+              role="status"
+              data-tutor="missing-key-banner"
+              className="p-3 rounded-lg border border-amber-300 dark:border-amber-700/70 bg-amber-50 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2"
+            >
+              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              <div>
+                <div className="font-semibold">No Search / AI Key Active</div>
+                <div className="mt-0.5 leading-relaxed">{missingKeyText}</div>
+              </div>
+            </div>
+          )}
           <form
+            data-tutor="ask-form"
             onSubmit={(e) => {
               e.preventDefault();
               if (!askPromptDraft.trim() || isOrchestrating) return;
@@ -252,6 +296,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
             <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
+                data-tutor="ask-input"
                 value={askPromptDraft}
                 onChange={(e) => setAskPromptDraft(e.target.value)}
                 placeholder="What do you want to investigate?"
@@ -325,7 +370,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
           {orch && (
             <div className="space-y-3 pt-2 border-t border-slate-200 dark:border-[#2A2E39]">
-              <div className="p-3 rounded-lg bg-slate-50 dark:bg-[#131722] border border-slate-200 dark:border-[#2A2E39] space-y-1.5">
+              <div data-tutor="preliminary-card" className="p-3 rounded-lg bg-slate-50 dark:bg-[#131722] border border-slate-200 dark:border-[#2A2E39] space-y-1.5">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-100">
                     {orch.status === 'completed' ? (
@@ -335,7 +380,7 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
                     ) : (
                       <Activity className="w-4 h-4 text-[#2962FF]" />
                     )}
-                    <span>Preliminary Answer</span>
+                    <span>{orch.missingKeyNotice ? 'System Notice (No AI / Search Key)' : 'Preliminary Answer'}</span>
                   </div>
                   <span className="font-mono-tabular text-[11px] text-slate-500 dark:text-slate-400">
                     {orch.status} · pass {orch.iteration}/{orch.maxIterations}
@@ -449,6 +494,11 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               )}
             </div>
           )}
+
+          <StagingAndCluesPanel
+            activeCase={activeCase}
+            onUpdateCase={onUpdateCase}
+          />
         </div>
       );
     }
@@ -823,10 +873,10 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
 
             <button
               onClick={() => onNavigate('sources')}
-              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold border border-[#2962FF]/40 text-[#2962FF] dark:text-blue-400 bg-blue-50/60 dark:bg-blue-950/30 rounded-md hover:bg-blue-100/70 dark:hover:bg-blue-900/40 whitespace-nowrap"
             >
               <FolderOpen className="w-3.5 h-3.5" />
-              All Sources
+              + Add Source / Upload Files
             </button>
           </div>
         </div>
@@ -1002,30 +1052,6 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
           </div>
         )}
 
-        {/* Facebook-style 1-Row Quick Tool Jump Bar */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          {[
-            { tab: 'sources' as TabKey, label: 'Sources' },
-            { tab: 'evidence' as TabKey, label: 'Evidence Graph' },
-            { tab: 'chronology' as TabKey, label: 'Timeline & Squeeze' },
-            { tab: 'narrative' as TabKey, label: 'Omissions' },
-            { tab: 'report' as TabKey, label: 'Report' },
-            { tab: 'wit' as TabKey, label: 'WIT Check' },
-            { tab: 'picture_finder' as TabKey, label: 'Pictures' },
-            { tab: 'audio' as TabKey, label: 'Audio' },
-            { tab: 'upgrades' as TabKey, label: 'University & College' },
-            { tab: 'apk' as TabKey, label: 'APK Builder' },
-          ].map((q) => (
-            <button
-              key={q.tab}
-              type="button"
-              onClick={() => onNavigate(q.tab)}
-              className="px-2.5 py-1.5 text-xs font-medium rounded-md bg-white dark:bg-[#1E222D] border border-slate-200 dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:border-[#2962FF] hover:text-[#2962FF] whitespace-nowrap shrink-0 transition-colors"
-            >
-              {q.label}
-            </button>
-          ))}
-        </div>
 
         {/* WhatsApp-style Searchable Case Switcher */}
         {showCaseList && (
@@ -1140,6 +1166,119 @@ export const OverviewTab: React.FC<OverviewTabProps> = ({
               >
                 Cancel
               </button>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* Integrated Squeeze Through Capability Strip */}
+      <section className="p-3.5 bg-white dark:bg-[#1E222D] border border-[#E2E8F0] dark:border-[#2A2E39] rounded-xl space-y-2.5 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="min-w-0 space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                <Scale className="w-3.5 h-3.5 text-[#2962FF] shrink-0" />
+                Squeeze Through Capability
+              </span>
+              <span
+                className={`px-2 py-0.5 text-[10px] font-semibold rounded border ${
+                  squeezeState?.activation === 'dismissed'
+                    ? 'border-slate-300 dark:border-slate-700 text-slate-500'
+                    : squeezeTriggers.detected
+                    ? 'border-amber-300 dark:border-amber-700 bg-amber-50/80 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300'
+                    : squeezeState?.activation === 'enabled'
+                    ? 'border-emerald-300 dark:border-emerald-700 bg-emerald-50/80 dark:bg-emerald-950/30 text-emerald-800 dark:text-emerald-300'
+                    : 'border-slate-200 dark:border-[#2A2E39] text-slate-500 dark:text-slate-400'
+                }`}
+              >
+                {squeezeState?.activation === 'dismissed'
+                  ? 'Dismissed'
+                  : squeezeTriggers.detected
+                  ? `Detected (${squeezeTriggers.triggerScore}/5 triggers)`
+                  : squeezeState?.activation === 'enabled'
+                  ? 'Active'
+                  : 'Optional / Auto-Trigger'}
+              </span>
+            </div>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 break-words">
+              {squeezeState && squeezeState.activation !== 'dismissed'
+                ? squeezeState.summary.headline
+                : 'Monitors government policy openings, private positioning, donors, lobbying access, and counter-evidence without assuming causation.'}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const computed = runSqueezeThroughInvestigation(activeCase, 'enabled');
+                onUpdateCase((c) => ({
+                  ...c,
+                  squeezeAnalysis: computed,
+                  audit: [
+                    {
+                      at: new Date().toISOString(),
+                      s: `Ran Squeeze Through analysis (${computed.summary.situationKind})`,
+                    },
+                    ...c.audit,
+                  ].slice(0, 500),
+                }));
+              }}
+              className="px-3 py-1.5 text-xs font-semibold bg-[#2962FF] text-white rounded-md hover:bg-blue-700 whitespace-nowrap"
+            >
+              {squeezeState && squeezeState.activation !== 'dismissed'
+                ? 'Refresh Analysis'
+                : 'Activate Squeeze Through'}
+            </button>
+            {squeezeState && squeezeState.activation !== 'dismissed' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('chronology')}
+                  className="px-2.5 py-1.5 text-xs font-medium border border-[#E2E8F0] dark:border-[#2A2E39] rounded-md hover:bg-slate-50 dark:hover:bg-[#2A2E39] whitespace-nowrap"
+                >
+                  Open Trail
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const dismissed = { ...squeezeState, activation: 'dismissed' as const };
+                    onUpdateCase((c) => ({ ...c, squeezeAnalysis: dismissed }));
+                  }}
+                  className="px-2.5 py-1.5 text-xs font-medium border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-500 rounded-md hover:bg-slate-50 dark:hover:bg-[#2A2E39] whitespace-nowrap"
+                >
+                  Dismiss
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {squeezeState && squeezeState.activation !== 'dismissed' && (
+          <div className="pt-2 border-t border-[#E2E8F0] dark:border-[#2A2E39] grid grid-cols-1 sm:grid-cols-3 gap-2 text-[11px] min-w-0">
+            <div className="p-2 rounded bg-slate-50 dark:bg-[#131722] border border-slate-200 dark:border-[#2A2E39] break-words">
+              <span className="font-semibold text-emerald-700 dark:text-emerald-400">
+                Established Facts ({squeezeState.establishedFacts.length}):{' '}
+              </span>
+              <span className="text-slate-600 dark:text-slate-300">
+                {squeezeState.establishedFacts[0] || squeezeState.summary.whatHappened}
+              </span>
+            </div>
+            <div className="p-2 rounded bg-slate-50 dark:bg-[#131722] border border-slate-200 dark:border-[#2A2E39] break-words">
+              <span className="font-semibold text-slate-800 dark:text-slate-200">
+                Actors / Access:{' '}
+              </span>
+              <span className="text-slate-600 dark:text-slate-300">
+                Donors {squeezeState.roles.donors.length} · Lobbyists {squeezeState.roles.lobbyists.length} · Beneficiaries {squeezeState.roles.beneficiaries.length}
+              </span>
+            </div>
+            <div className="p-2 rounded bg-slate-50 dark:bg-[#131722] border border-slate-200 dark:border-[#2A2E39] break-words">
+              <span className="font-semibold text-amber-700 dark:text-amber-300">
+                Unproven / Counter ({squeezeState.counterEvidence.length}):{' '}
+              </span>
+              <span className="text-slate-600 dark:text-slate-300">
+                {squeezeState.summary.whatRemainsUnproven}
+              </span>
             </div>
           </div>
         )}

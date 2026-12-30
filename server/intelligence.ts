@@ -2,13 +2,28 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import type {
   CorpusAnalysis,
   CritiqueResult,
+  Entity,
+  EvidenceClassification,
   GlobalInterestMap,
+  InterviewClue,
+  InterviewClueCategory,
   InvestigationCase,
+  InvestigationPreparationPackage,
+  ProposedRecordItem,
+  ProposedRecordKind,
+  RelationshipType,
   SourceDoc,
   StructuredReport,
   ToneProfile,
 } from '../src/types/investigation.ts';
-import { ALLOWED_RELATIONSHIPS } from '../src/lib/scav.ts';
+import { ALLOWED_RELATIONSHIPS, isSafeHttpUrl, norm, uid } from '../src/lib/scav.ts';
+import {
+  buildDeterministicPreparationPackage,
+  buildStagesChecklistFromCase,
+  computeProposedDedupeKey,
+  detectDuplicateInCase,
+  extractDeterministicInterviewClues,
+} from '../src/lib/investigationPrep.ts';
 import {
   analyzeCorpusNlp,
   analyzeDocumentNlp,
@@ -538,16 +553,17 @@ ${JSON.stringify(payload, null, 2)}`;
     });
     parsed = routed.data;
   } catch {
-    return synthesizeComparativeReportFallback({
+    const fallback = synthesizeComparativeReportFallback({
       ...investigation,
       corpusAnalysis: effectiveCorpusAnalysis,
     });
+    return enrichReportRegisters(investigation, fallback);
   }
   const balanceAssessment =
     effectiveCorpusAnalysis?.balanceMetrics?.balanceVerdict ||
     'No cross-corpus NLP balance metrics computed yet.';
 
-  return {
+  const baseReport: StructuredReport = {
     generatedAt: new Date().toISOString(),
     verdictLabel: String(parsed.verdictLabel || 'Provisional Assessment'),
     executiveSummary: String(parsed.executiveSummary || ''),
@@ -567,6 +583,437 @@ ${JSON.stringify(payload, null, 2)}`;
     topNextLeads: Array.isArray(parsed.topNextLeads) ? parsed.topNextLeads : [],
     markdown: String(parsed.markdown || ''),
   };
+  return enrichReportRegisters(investigation, baseReport);
+}
+
+export function enrichReportRegisters(
+  investigation: InvestigationCase,
+  report: StructuredReport
+): StructuredReport {
+  const entitiesList = investigation.entities || [];
+  const edgesList = investigation.edges || [];
+  const eventsList = investigation.events || [];
+  const docsList = investigation.docs || [];
+  const entityMap = new Map(entitiesList.map((e) => [e.id, e.name]));
+
+  const actorRegister: NonNullable<StructuredReport['actorRegister']> = entitiesList.map((e) => {
+    const relCount = edgesList.filter((ed) => ed.from === e.id || ed.to === e.id).length;
+    const clueCount = (investigation.interviewClues || []).filter((c) =>
+      c.entitiesMentioned.some((m) => norm(m) === norm(e.name))
+    ).length;
+    return {
+      name: e.name,
+      type: e.type,
+      rolesAndInterests:
+        relCount > 0 || clueCount > 0
+          ? `${relCount} documented relationship(s), ${clueCount} interview clue(s)`
+          : 'Mentioned entity — verify formal roles & financial holdings',
+      sourceCount: (e.docs || []).length,
+    };
+  });
+
+  const chronologySummary: NonNullable<StructuredReport['chronologySummary']> = [...eventsList]
+    .sort((a, b) => String(a.date || '9999').localeCompare(String(b.date || '9999')))
+    .map((ev) => ({
+      date: ev.date || 'Undated',
+      title: ev.title,
+      source: ev.source || 'Dossier timeline',
+      url: ev.url || undefined,
+    }));
+
+  const relationshipMapSummary: NonNullable<StructuredReport['relationshipMapSummary']> = edgesList.map((ed) => ({
+    from: entityMap.get(ed.from) || ed.from,
+    relation: ed.rel,
+    to: entityMap.get(ed.to) || ed.to,
+    evidenceLevel: ed.evidenceLevel,
+    status: ed.st,
+    sourceCount: (ed.src || []).length,
+  }));
+
+  const counterEvidenceSummary: NonNullable<StructuredReport['counterEvidenceSummary']> = [
+    ...edgesList.flatMap((ed) =>
+      (ed.contra || []).map((c) => ({
+        claim: `${entityMap.get(ed.from) || ed.from} ${ed.rel} ${entityMap.get(ed.to) || ed.to}`,
+        counterSummary: c.quote || c.note || c.title,
+        status: c.status,
+        sourceUrl: c.url || undefined,
+      }))
+    ),
+    ...(investigation.panoptic?.counterEvidence || []).map((c) => ({
+      claim: c.claimChallenged,
+      counterSummary: c.counterSummary,
+      status: c.status,
+      sourceUrl: c.sourceUrl || undefined,
+    })),
+  ];
+
+  const falsificationTests = Array.from(
+    new Set([
+      ...(investigation.killConditions || []),
+      ...(investigation.panoptic?.disproof || []).map((d) => `${d.hypothesis}: ${d.falsifyingCondition}`),
+    ])
+  );
+
+  const researchLimitations = Array.from(
+    new Set([
+      ...(investigation.preparation?.researchLimitations || []),
+      ...(docsList.length === 0
+        ? ['No external documents attached yet; all leads require documentary retrieval before verification.']
+        : []),
+      ...(edgesList.some((e) => !e.primaryReviewed)
+        ? ['One or more relationship records have not been marked Primary Source Reviewed by a human analyst.']
+        : []),
+    ])
+  );
+
+  let md = report.markdown || '';
+  const appendSection = (heading: string, lines: string[]) => {
+    if (!lines.length || md.toLowerCase().includes(heading.toLowerCase())) return;
+    md += `\n\n## ${heading}\n${lines.join('\n')}`;
+  };
+
+  appendSection(
+    'Actor & Organisation Register',
+    actorRegister.map((a) => `- **${a.name}** (${a.type}) — ${a.rolesAndInterests} (${a.sourceCount} doc(s))`)
+  );
+  appendSection(
+    'Chronology',
+    chronologySummary.map((ev) => `- **${ev.date}**: ${ev.title} (${ev.source})`)
+  );
+  appendSection(
+    'Relationship Map Summary',
+    relationshipMapSummary.map(
+      (r) => `- ${r.from} — \`${r.relation}\` → ${r.to} [${r.status}, Grade ${r.evidenceLevel}/7, ${r.sourceCount} source(s)]`
+    )
+  );
+  appendSection(
+    'Counter-Evidence & Disputed Claims',
+    counterEvidenceSummary.map((c) => `- **${c.claim}** [${c.status}]: ${c.counterSummary}`)
+  );
+  appendSection(
+    'Falsification Tests',
+    falsificationTests.map((t) => `- ${t}`)
+  );
+  appendSection(
+    'Research Limitations & Verification Status',
+    researchLimitations.map((l) => `- ${l}`)
+  );
+
+  return {
+    ...report,
+    actorRegister,
+    chronologySummary,
+    relationshipMapSummary,
+    counterEvidenceSummary,
+    falsificationTests,
+    researchLimitations,
+    markdown: md.trim(),
+  };
+}
+
+export async function prepareInvestigationPackage(
+  _aiClient: GoogleGenAI | null,
+  params: {
+    question: string;
+    scope?: string;
+    investigation: InvestigationCase;
+    sourceAccessSummary?: InvestigationPreparationPackage['sourceAccessSummary'];
+    ingestionErrors?: string[];
+  }
+): Promise<{
+  proposedRecords: ProposedRecordItem[];
+  preparation: InvestigationPreparationPackage;
+}> {
+  const question = params.question.trim();
+  const inv = params.investigation;
+  const baseline = buildDeterministicPreparationPackage(question, inv, {
+    sourceAccessSummary: params.sourceAccessSummary,
+    researchLimitations: params.ingestionErrors?.length
+      ? [`Ingestion reported partial/unavailable adapters: ${params.ingestionErrors.join(' | ')}`]
+      : [],
+  });
+
+  const merged = [...baseline.proposedRecords];
+  let aiProviderUsed: string | undefined;
+  const limitations = [...baseline.preparation.researchLimitations];
+
+  const validKinds = new Set<ProposedRecordKind>([
+    'actor',
+    'organisation',
+    'claim',
+    'source',
+    'event',
+    'relationship',
+    'contradiction',
+    'alternative_explanation',
+  ]);
+  const validClasses = new Set<EvidenceClassification>([
+    'documented_fact',
+    'allegation',
+    'opinion',
+    'inference',
+    'coincidence',
+    'speculation',
+    'unknown',
+  ]);
+
+  try {
+    const prompt = `Prepare a structured, impartial investigation staging package for the research question below.
+STRICT EVIDENCE RULES:
+- ONLY cite URLs or passages that exist in the ATTACHED DOCUMENTS below. NEVER invent URLs, publication titles, quotes, or donations.
+- Distinguish clearly between documented_fact, allegation, opinion, inference, coincidence, speculation, and unknown.
+- When no attached source documents confirm a claim, set classification="unknown" or "inference", leave sourceUrl empty, and list exact primary records needed under unresolvedQuestions.
+- Include actors, organisations, financial/business interests or donations as claims/leads needing verification, dated events from attached docs, potential connections, contradictory checks, and alternative explanations.
+
+QUESTION: ${question}
+SCOPE: ${params.scope || inv.scope || 'Standard SCAV 8 evidence integrity'}
+ATTACHED DOCUMENTS (${inv.docs.length}):
+${JSON.stringify(
+      inv.docs.slice(0, 14).map((d) => ({
+        title: d.title,
+        url: d.url,
+        provider: d.provider,
+        category: d.category,
+        date: d.date,
+        excerpt: d.text.slice(0, 900),
+      }))
+    )}`;
+
+    const routed = await routeAiCall<{ records?: any[] }>({
+      taskType: 'preliminary',
+      complexity: 'moderate',
+      prompt,
+      systemInstruction:
+        'You prepare structured investigative research leads strictly grounded in provided documents and explicit uncertainties. Never fabricate sources or facts.',
+      requiresJson: true,
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          records: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                kind: { type: Type.STRING },
+                title: { type: Type.STRING },
+                detail: { type: Type.STRING },
+                classification: { type: Type.STRING },
+                speakerOrOrigin: { type: Type.STRING, nullable: true },
+                exactWording: { type: Type.STRING, nullable: true },
+                date: { type: Type.STRING, nullable: true },
+                sourceTitle: { type: Type.STRING, nullable: true },
+                sourceUrl: { type: Type.STRING, nullable: true },
+                supportingPassage: { type: Type.STRING, nullable: true },
+                fromEntity: { type: Type.STRING, nullable: true },
+                relation: { type: Type.STRING, nullable: true },
+                toEntity: { type: Type.STRING, nullable: true },
+                entityType: { type: Type.STRING, nullable: true },
+                counterEvidence: { type: Type.STRING, nullable: true },
+                unresolvedQuestions: { type: Type.ARRAY, items: { type: Type.STRING } },
+              },
+              required: ['kind', 'title', 'detail', 'classification'],
+            },
+          },
+        },
+        required: ['records'],
+      },
+    });
+
+    aiProviderUsed = `${routed.providerId}:${routed.model}`;
+    const docUrlSet = new Set(inv.docs.map((d) => d.url).filter(Boolean));
+    const aiRecords = Array.isArray(routed.data?.records) ? routed.data.records : [];
+
+    for (const raw of aiRecords.slice(0, 30)) {
+      const kind: ProposedRecordKind = validKinds.has(raw?.kind) ? raw.kind : 'claim';
+      const title = String(raw?.title || '').trim();
+      if (!title) continue;
+      const classification: EvidenceClassification = validClasses.has(raw?.classification)
+        ? raw.classification
+        : 'unknown';
+      // Guardrail against fabricated URLs: only keep URLs that actually appear in attached docs
+      const candidateUrl = String(raw?.sourceUrl || '').trim();
+      const verifiedUrl = candidateUrl && docUrlSet.has(candidateUrl) && isSafeHttpUrl(candidateUrl)
+        ? candidateUrl
+        : undefined;
+      const rel = ALLOWED_RELATIONSHIPS.includes(raw?.relation as RelationshipType)
+        ? (raw.relation as RelationshipType)
+        : undefined;
+
+      const dedupeKey = computeProposedDedupeKey({
+        kind,
+        title,
+        sourceUrl: verifiedUrl,
+        date: raw?.date ? String(raw.date) : undefined,
+        fromEntity: raw?.fromEntity ? String(raw.fromEntity) : undefined,
+        relation: rel,
+        toEntity: raw?.toEntity ? String(raw.toEntity) : undefined,
+      });
+
+      if (merged.some((m) => m.dedupeKey === dedupeKey)) continue;
+
+      const partial: Omit<ProposedRecordItem, 'id' | 'reviewStatus' | 'createdAt' | 'duplicateWarning'> = {
+        kind,
+        title,
+        detail: String(raw?.detail || '').trim() || 'AI-prepared research lead requiring verification.',
+        classification: !verifiedUrl && classification === 'documented_fact' ? 'unknown' : classification,
+        speakerOrOrigin: raw?.speakerOrOrigin ? String(raw.speakerOrOrigin) : undefined,
+        exactWording: raw?.exactWording ? String(raw.exactWording) : undefined,
+        date: raw?.date ? String(raw.date) : undefined,
+        sourceTitle: verifiedUrl && raw?.sourceTitle ? String(raw.sourceTitle) : undefined,
+        sourceUrl: verifiedUrl,
+        supportingPassage: raw?.supportingPassage ? String(raw.supportingPassage) : undefined,
+        fromEntity: raw?.fromEntity ? String(raw.fromEntity) : undefined,
+        relation: rel,
+        toEntity: raw?.toEntity ? String(raw.toEntity) : undefined,
+        entityType: (['person', 'organisation', 'government', 'company', 'place', 'other'].includes(
+          String(raw?.entityType || '')
+        )
+          ? raw.entityType
+          : undefined) as Entity['type'] | undefined,
+        counterEvidence: raw?.counterEvidence ? String(raw.counterEvidence) : undefined,
+        unresolvedQuestions: Array.isArray(raw?.unresolvedQuestions)
+          ? raw.unresolvedQuestions.map(String)
+          : undefined,
+        requiresHumanReview: true,
+        reviewReason: verifiedUrl
+          ? 'Verify AI-extracted claim against the attached document URL before committing.'
+          : 'Unverified lead — locate primary documentary evidence before approval.',
+        dedupeKey,
+      };
+
+      merged.push({
+        ...partial,
+        id: 'prep_ai_' + uid(),
+        duplicateWarning: detectDuplicateInCase(inv, partial),
+        reviewStatus: 'pending',
+        createdAt: new Date().toISOString(),
+      });
+    }
+  } catch (err: any) {
+    limitations.push(
+      `AI synthesis provider unavailable (${err?.message || 'no configured key'}); prepared investigation deterministically from question and attached records without inventing claims.`
+    );
+  }
+
+  return {
+    proposedRecords: merged,
+    preparation: {
+      ...baseline.preparation,
+      engineMode: aiProviderUsed ? 'hybrid_gemini_nlp' : 'statistical_nlp',
+      aiProviderUsed,
+      researchLimitations: Array.from(new Set(limitations)),
+      stages: buildStagesChecklistFromCase(question, inv, merged),
+    },
+  };
+}
+
+export async function extractInterviewClues(
+  _aiClient: GoogleGenAI | null,
+  params: {
+    text: string;
+    sourceTitle: string;
+    sourceUrl?: string;
+    speaker?: string;
+    date?: string;
+  }
+): Promise<{
+  clues: InterviewClue[];
+  aiProviderUsed?: string;
+  limitationNote?: string;
+}> {
+  const deterministic = extractDeterministicInterviewClues(params);
+  const validCategories = new Set<InterviewClueCategory>([
+    'person_org',
+    'business_interest',
+    'donation',
+    'request_recommendation',
+    'meeting_intro',
+    'promise_commitment',
+    'government_decision',
+    'contract_beneficiary',
+    'verification_needed',
+    'contradiction',
+  ]);
+
+  let aiProviderUsed: string | undefined;
+  let limitationNote: string | undefined;
+  const merged = [...deterministic];
+  const seen = new Set(merged.map((c) => norm(c.exactWording).slice(0, 120)));
+  const normSource = norm(params.text);
+
+  try {
+    const routed = await routeAiCall<{ clues?: any[] }>({
+      taskType: 'extract',
+      complexity: 'moderate',
+      prompt: `Extract research leads (clues) from this interview, speech, or testimony transcript.
+CRITICAL RULES:
+- Identify people/organisations mentioned, business interests, donations, requests/recommendations, meetings/introductions, promises/commitments, government decisions, contracts/beneficiaries, statements requiring verification, and possible contradictions.
+- Every clue MUST copy exactWording verbatim from the transcript text below.
+- Record speaker, date (if stated), and sourceLocation (timestamp or paragraph).
+- Treat every item strictly as an unverified research lead, NOT an established fact.
+
+SOURCE TITLE: ${params.sourceTitle}
+DEFAULT SPEAKER: ${params.speaker || 'Unspecified'}
+DEFAULT DATE: ${params.date || 'Unspecified'}
+TRANSCRIPT:
+${params.text.slice(0, 12000)}`,
+      systemInstruction:
+        'You extract verbatim research leads from speeches, interviews, and testimony. Never paraphrase exactWording or invent quotes.',
+      requiresJson: true,
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          clues: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                category: { type: Type.STRING },
+                speaker: { type: Type.STRING },
+                exactWording: { type: Type.STRING },
+                date: { type: Type.STRING, nullable: true },
+                sourceLocation: { type: Type.STRING, nullable: true },
+                entitiesMentioned: { type: Type.ARRAY, items: { type: Type.STRING } },
+              },
+              required: ['category', 'speaker', 'exactWording', 'entitiesMentioned'],
+            },
+          },
+        },
+        required: ['clues'],
+      },
+    });
+    aiProviderUsed = `${routed.providerId}:${routed.model}`;
+    for (const raw of Array.isArray(routed.data?.clues) ? routed.data.clues : []) {
+      const exactWording = String(raw?.exactWording || '').trim();
+      const qNorm = norm(exactWording);
+      if (qNorm.length < 20) continue;
+      // Enforce verbatim presence in source text
+      if (!normSource.includes(qNorm.slice(0, 60))) continue;
+      const key = qNorm.slice(0, 120);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push({
+        id: 'clue_ai_' + uid(),
+        category: validCategories.has(raw?.category) ? raw.category : 'verification_needed',
+        speaker: String(raw?.speaker || params.speaker || 'Unspecified speaker').trim(),
+        exactWording,
+        date: raw?.date ? String(raw.date) : params.date || undefined,
+        sourceLocation: raw?.sourceLocation ? String(raw.sourceLocation) : 'Transcript body',
+        sourceTitle: params.sourceTitle || 'Interview / Speech / Testimony',
+        sourceUrl: isSafeHttpUrl(params.sourceUrl) ? params.sourceUrl?.trim() : undefined,
+        entitiesMentioned: Array.isArray(raw?.entitiesMentioned)
+          ? raw.entitiesMentioned.map(String).slice(0, 12)
+          : [],
+        isResearchLead: true,
+        reviewStatus: 'pending',
+        createdAt: new Date().toISOString(),
+      });
+    }
+  } catch (err: any) {
+    limitationNote = `AI clue extraction unavailable (${err?.message || 'offline/no key'}); deterministic transcript parser extracted ${merged.length} verbatim research lead(s).`;
+  }
+
+  return { clues: merged.slice(0, 60), aiProviderUsed, limitationNote };
 }
 
 export async function critiqueInvestigation(

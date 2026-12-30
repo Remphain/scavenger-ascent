@@ -23,12 +23,12 @@ export const ClearInvestigationModal: React.FC<ClearInvestigationModalProps> = (
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="clear-active-title"
     >
-      <div className="w-full max-w-lg bg-white dark:bg-[#1E222D] border border-slate-200 dark:border-[#2A2E39] rounded-xl p-6 space-y-4">
+      <div className="w-full max-w-lg bg-white dark:bg-[#1E222D] border border-slate-200 dark:border-[#2A2E39] rounded-xl p-4 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
             <div className="p-2 rounded-lg bg-blue-50 dark:bg-blue-950/40 text-[#2962FF] dark:text-[#60A5FA] shrink-0">
@@ -101,7 +101,7 @@ export const ClearInvestigationModal: React.FC<ClearInvestigationModalProps> = (
           </div>
         )}
 
-        <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-[#2A2E39]">
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200 dark:border-[#2A2E39]">
           <button
             type="button"
             disabled={isArchiving}

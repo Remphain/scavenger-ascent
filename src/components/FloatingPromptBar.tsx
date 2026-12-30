@@ -80,7 +80,9 @@ export const FloatingPromptBar: React.FC<FloatingPromptBarProps> = ({
       jumpAndClose('apk', 'Switched to APK Builder.');
     } else if (q.includes('archive') || q.includes('saved') || q.includes('reopen') || q.includes('history')) {
       jumpAndClose('archive', 'Switched to Investigation Archive.');
-    } else if (q.includes('overview') || q.includes('home') || q.includes('unified')) {
+    } else if (q === 'home' || q.includes('start screen')) {
+      jumpAndClose('home', 'Switched to Unified Home.');
+    } else if (q.includes('overview') || q.includes('unified')) {
       jumpAndClose('overview', 'Switched to Unified Overview.');
     } else if (q.includes('forager') || q.includes('source') || q.includes('ingest') || q.includes('search')) {
       jumpAndClose('sources', 'Switched to FORAGER · Sources.');
@@ -94,7 +96,9 @@ export const FloatingPromptBar: React.FC<FloatingPromptBarProps> = ({
       jumpAndClose('photo_studio', 'Switched to Photo Studio.');
     } else if (q.includes('scav') || q.includes('evidence') || q.includes('association') || q.includes('entity') || q.includes('graph')) {
       jumpAndClose('evidence', 'Switched to SCAV 10 · Evidence & Graph.');
-    } else if (q.includes('globe') || q.includes('map') || q.includes('region') || q.includes('3d')) {
+    } else if (q.includes('3d') || q.includes('three') || q.includes('spatial') || q.includes('helix') || q.includes('mesh')) {
+      jumpAndClose('scav_3d', 'Switched to 3D Visualisation Studio.');
+    } else if (q.includes('globe') || q.includes('map') || q.includes('region')) {
       jumpAndClose('globe', 'Switched to Global Interests Globe.');
     } else if (q.includes('panoptic') || q.includes('chronology') || q.includes('squeeze') || q.includes('timeline')) {
       jumpAndClose('chronology', 'Switched to PANOPTIC · Chronology.');

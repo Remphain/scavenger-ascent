@@ -1,14 +1,21 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
   ChevronDown,
   ChevronRight,
+  FolderPlus,
   Globe,
   GraduationCap,
   Search,
+  Shield,
+  Sparkles,
   X,
 } from 'lucide-react';
+import {
+  buildStudyTimeGuideText,
+  saveTextToLibrary,
+} from '../lib/libraryStore.ts';
 import {
   PRACTICE_CLONE_DISCLAIMER,
   STUDY_LEVELS,
@@ -17,9 +24,9 @@ import {
   type StudyLevelKey,
 } from '../data/educationAcademy.ts';
 import {
-  PHASE_TO_GRADES,
   SADC_COUNTRIES,
   getAnnualSubjectHours,
+  getCountryPhaseGrades,
   getGradeDisplayLabel,
   getGradeTotalAnnualHours,
   getSadcCountry,
@@ -31,7 +38,15 @@ import {
   type SadcSubjectCategory,
   type SchoolPhaseKey,
 } from '../data/sadcSchoolCurricula.ts';
+import type { SaCapsGradeKey } from '../data/saCapsCatalog.ts';
 import { AcademyCloneWorkbench } from './AcademyCloneWorkbench.tsx';
+import { SaCapsLearningStudio } from './SaCapsLearningStudio.tsx';
+import {
+  canUseAiInUnder18Section,
+  loadPrivacyGovernance,
+  savePrivacyGovernance,
+  type PrivacyGovernanceState,
+} from '../lib/scavMemoryEngine.ts';
 
 interface SchoolCurriculumDirectoryProps {
   onRecordAuditNote?: (note: string) => void;
@@ -79,6 +94,14 @@ export const SchoolCurriculumDirectory: React.FC<SchoolCurriculumDirectoryProps>
     grade_10_12: 'grade_10',
   });
   const [openTrackKey, setOpenTrackKey] = useState<string | null>(null);
+  const [savedLibKeys, setSavedLibKeys] = useState<Record<string, boolean>>({});
+  const [libNotice, setLibNotice] = useState<string | null>(null);
+  const [studioJump, setStudioJump] = useState<{
+    grade?: SaCapsGradeKey;
+    subjectName?: string;
+    seq: number;
+  }>({ seq: 0 });
+  const studioContainerRef = useRef<HTMLDivElement | null>(null);
 
   const activeCountry = useMemo(() => getSadcCountry(countryCode), [countryCode]);
   const activeStandard = useMemo(() => getSadcEducationStandard(countryCode), [countryCode]);
@@ -154,6 +177,16 @@ export const SchoolCurriculumDirectory: React.FC<SchoolCurriculumDirectoryProps>
     setOpenTrackKey(null);
   };
 
+  const jumpToCapsStudio = (gradeKey: SadcGradeKey, subjectName: string) => {
+    setStudioJump((prev) => ({
+      grade: gradeKey as SaCapsGradeKey,
+      subjectName,
+      seq: prev.seq + 1,
+    }));
+    studioContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    onRecordAuditNote?.(`Opened ${activeCountry.name} CAPS Studio: ${getGradeDisplayLabel(activeCountry, gradeKey)} ${subjectName}`);
+  };
+
   return (
     <div className="space-y-4">
       {/* Header banner + SADC Country Selector */}
@@ -166,17 +199,18 @@ export const SchoolCurriculumDirectory: React.FC<SchoolCurriculumDirectoryProps>
                 SADC SCHOOL CURRICULUM · {activeCountry.name.toUpperCase()}
               </span>
               <span className="text-[11px] font-mono text-stone-500 dark:text-zinc-400">
-                4 Phases · 12 Grades (Gr 1–12) · {totalSubjects} Subjects · 40 Teaching Weeks/yr
+                4 Phases · {countryCode === 'ZA' ? '13 Grades (Gr R–12)' : '12 Grades (Gr 1–12)'} · {totalSubjects} Subjects · 40 Teaching Weeks/yr
               </span>
             </div>
             <h2 className="text-lg font-bold text-stone-900 dark:text-zinc-50">
-              {activeCountry.name} — Grades 1–12 Curriculum Directory
+              {activeCountry.name} — {countryCode === 'ZA' ? 'Grades R–12 DBE CAPS Studio & Directory' : 'Grades 1–12 Curriculum Directory'}
             </h2>
             <p className="text-xs text-stone-600 dark:text-zinc-300 max-w-3xl leading-relaxed">
-              Choose any of the 16 SADC member states and select an individual grade (Grades 1–12)
-              inside each phase. Every subject includes 40 interactive weekly classes and lessons
-              aligned to {activeCountry.name}&rsquo;s learning requirements, summing to the full
-              yearly hours across 4 terms, 4 tests, and a timed mock examination.
+              Choose any of the 16 SADC member states and select an individual grade (
+              {countryCode === 'ZA' ? 'Grades R–12' : 'Grades 1–12'}) inside each phase. Every
+              subject includes 40 interactive weekly classes and lessons aligned to{' '}
+              {activeCountry.name}&rsquo;s learning requirements, summing to the full yearly hours
+              across 4 terms, 4 tests, and a timed mock examination.
             </p>
           </div>
         </div>
@@ -278,6 +312,8 @@ export const SchoolCurriculumDirectory: React.FC<SchoolCurriculumDirectoryProps>
           </span>
         </div>
 
+        <Under18SchoolPrivacyBar onRecordAuditNote={onRecordAuditNote} />
+
         {/* Search + Phase Filter Pills */}
         <div className="flex flex-col md:flex-row gap-3">
           <div className="relative flex-1">
@@ -333,6 +369,18 @@ export const SchoolCurriculumDirectory: React.FC<SchoolCurriculumDirectoryProps>
         </div>
       </div>
 
+      {/* South Africa Complete Grade R–12 DBE CAPS Interactive Studio */}
+      {countryCode === 'ZA' && (
+        <div ref={studioContainerRef}>
+          <SaCapsLearningStudio
+            externalGrade={studioJump.grade}
+            externalSubjectName={studioJump.subjectName}
+            externalJumpSeq={studioJump.seq}
+            onRecordAuditNote={onRecordAuditNote}
+          />
+        </div>
+      )}
+
       {/* Expandable Country-Specific Phase Accordions */}
       <div className="space-y-3">
         {filteredPhases.length === 0 ? (
@@ -381,7 +429,7 @@ export const SchoolCurriculumDirectory: React.FC<SchoolCurriculumDirectoryProps>
                 </button>
 
                 {isExpanded && (() => {
-                  const phaseGrades = PHASE_TO_GRADES[phase.key];
+                  const phaseGrades = getCountryPhaseGrades(countryCode, phase.key);
                   const activeGrade: SadcGradeKey = phaseGrades.includes(selectedGradeByPhase[phase.key])
                     ? selectedGradeByPhase[phase.key]
                     : phaseGrades[0];
@@ -493,19 +541,76 @@ export const SchoolCurriculumDirectory: React.FC<SchoolCurriculumDirectoryProps>
                                     {subj.description}
                                   </p>
                                 </div>
-                                <button
-                                  type="button"
-                                  onClick={() => toggleInlineTrack(activeGrade, subj.name)}
-                                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md shadow-xs transition-colors shrink-0 ${
-                                    isOpen
-                                      ? 'bg-stone-800 dark:bg-zinc-200 text-white dark:text-zinc-900'
-                                      : 'bg-indigo-600 hover:bg-indigo-700 text-white'
-                                  }`}
-                                >
-                                  <BookOpen className="w-3.5 h-3.5" />
-                                  {isOpen ? `Hide Classes & Lessons` : `Classes & Lessons (${totalLessons})`}
-                                </button>
+                                <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={async () => {
+                                      const gradeLabel = getGradeDisplayLabel(activeCountry, activeGrade);
+                                      const title = `${gradeLabel} ${subj.name} Study Guide (${activeCountry.name}).txt`;
+                                      const baseText = buildStudyTimeGuideText(
+                                        activeCountry,
+                                        activeGrade,
+                                        subj
+                                      );
+                                      const outline = track.modules
+                                        .map(
+                                          (m) =>
+                                            `\n${m.title}\n${m.lessons.map((l) => `- ${l.title}`).join('\n')}`
+                                        )
+                                        .join('\n');
+                                      const added = await saveTextToLibrary(
+                                        title,
+                                        `${baseText}\n\nPlanned Lessons:${outline}`,
+                                        countryCode
+                                      );
+                                      setSavedLibKeys((prev) => ({ ...prev, [rowKey]: true }));
+                                      setLibNotice(
+                                        added
+                                          ? `Saved "${subj.name}" (${gradeLabel}) to your offline Library.`
+                                          : `"${subj.name}" (${gradeLabel}) is already in your Library.`
+                                      );
+                                      onRecordAuditNote?.(
+                                        `Saved school study guide to Library: ${gradeLabel} ${subj.name}`
+                                      );
+                                    }}
+                                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap ${
+                                      savedLibKeys[rowKey]
+                                        ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                                        : 'border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-stone-700 dark:text-zinc-200 hover:border-blue-600'
+                                    }`}
+                                  >
+                                    <FolderPlus className="w-3.5 h-3.5" />
+                                    <span>{savedLibKeys[rowKey] ? 'Saved' : 'Save to Library'}</span>
+                                  </button>
+                                  {countryCode === 'ZA' && (
+                                    <button
+                                      type="button"
+                                      onClick={() => jumpToCapsStudio(activeGrade, subj.name)}
+                                      className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-semibold rounded-md bg-emerald-700 hover:bg-emerald-800 text-white shadow-xs transition-colors shrink-0"
+                                    >
+                                      <Sparkles className="w-3.5 h-3.5" />
+                                      <span>Open in CAPS Studio</span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleInlineTrack(activeGrade, subj.name)}
+                                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-md shadow-xs transition-colors shrink-0 ${
+                                      isOpen
+                                        ? 'bg-stone-800 dark:bg-zinc-200 text-white dark:text-zinc-900'
+                                        : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                                    }`}
+                                  >
+                                    <BookOpen className="w-3.5 h-3.5" />
+                                    {isOpen ? `Hide Classes & Lessons` : `Classes & Lessons (${totalLessons})`}
+                                  </button>
+                                </div>
                               </div>
+                              {libNotice && savedLibKeys[rowKey] && (
+                                <p className="text-[11px] text-emerald-700 dark:text-emerald-400">
+                                  {libNotice}
+                                </p>
+                              )}
 
                               {isOpen && (
                                 <div className="pt-3 border-t border-stone-200 dark:border-zinc-800">
@@ -537,3 +642,121 @@ export const SchoolCurriculumDirectory: React.FC<SchoolCurriculumDirectoryProps>
     </div>
   );
 };
+
+const Under18SchoolPrivacyBar: React.FC<{ onRecordAuditNote?: (note: string) => void }> = ({
+  onRecordAuditNote,
+}) => {
+  const [privacy, setPrivacy] = useState<PrivacyGovernanceState>(() => loadPrivacyGovernance());
+  const [guardianInput, setGuardianInput] = useState(privacy.guardianName || '');
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  const geminiGate = canUseAiInUnder18Section('gemini', privacy);
+  const openrouterGate = canUseAiInUnder18Section('openrouter', privacy);
+  const localGate = canUseAiInUnder18Section('local_offline', privacy);
+
+  const saveNext = (patch: Partial<PrivacyGovernanceState>, note: string) => {
+    const next: PrivacyGovernanceState = { ...privacy, ...patch };
+    savePrivacyGovernance(next);
+    setPrivacy(next);
+    setStatusMsg(note);
+    onRecordAuditNote?.(`[Under-18 Privacy Gate] ${note}`);
+  };
+
+  return (
+    <div className="p-4 rounded-lg border border-stone-200 dark:border-zinc-800 bg-stone-50/70 dark:bg-zinc-950/60 space-y-2.5 text-xs">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="space-y-0.5 max-w-2xl">
+          <div className="font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-1.5">
+            <Shield className="w-3.5 h-3.5 text-blue-700 dark:text-blue-400" />
+            Under-18 Privacy &amp; AI Governance Gate
+          </div>
+          <p className="text-[11px] text-stone-600 dark:text-zinc-400">
+            External AI providers (Gemini, OpenRouter) remain blocked in under-18 sections until verified under-18 terms and guardian consent are both recorded. Local on-device heuristics unlock once guardian consent is recorded.
+          </p>
+        </div>
+        <div className="font-mono tabular-nums text-[11px] whitespace-nowrap">
+          <span className={geminiGate.allowed ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}>
+            Gemini: {geminiGate.allowed ? 'ALLOWED' : 'BLOCKED'}
+          </span>
+          {' · '}
+          <span className={openrouterGate.allowed ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}>
+            OpenRouter: {openrouterGate.allowed ? 'ALLOWED' : 'BLOCKED'}
+          </span>
+          {' · '}
+          <span className={localGate.allowed ? 'text-emerald-700 dark:text-emerald-400' : 'text-amber-700 dark:text-amber-400'}>
+            Local: {localGate.allowed ? 'ALLOWED' : 'BLOCKED'}
+          </span>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          value={guardianInput}
+          onChange={(e) => setGuardianInput(e.target.value)}
+          placeholder="Parent / guardian full name"
+          className="px-2.5 py-1.5 min-w-[200px] bg-white dark:bg-zinc-900 border border-stone-300 dark:border-zinc-700 rounded-md"
+        />
+        <button
+          type="button"
+          onClick={() => {
+            if (!guardianInput.trim()) {
+              setStatusMsg('Enter parent/guardian name to record consent.');
+              return;
+            }
+            saveNext(
+              {
+                guardianConsentRecorded: true,
+                guardianName: guardianInput.trim(),
+                guardianConsentAt: new Date().toISOString(),
+              },
+              `Guardian consent recorded for ${guardianInput.trim()}.`
+            );
+          }}
+          className="px-3 py-1.5 rounded-md bg-blue-700 hover:bg-blue-800 text-white font-semibold whitespace-nowrap shrink-0"
+        >
+          Record Guardian Consent
+        </button>
+        {privacy.guardianConsentRecorded && (
+          <button
+            type="button"
+            onClick={() =>
+              saveNext(
+                {
+                  guardianConsentRecorded: false,
+                  guardianName: '',
+                  guardianConsentAt: '',
+                  minorDataStorageAllowed: false,
+                },
+                'Guardian consent revoked; minor data storage disabled.'
+              )
+            }
+            className="px-3 py-1.5 rounded-md border border-stone-300 dark:border-zinc-700 font-medium whitespace-nowrap shrink-0"
+          >
+            Revoke
+          </button>
+        )}
+        <label className="inline-flex items-center gap-1.5 text-[11px] text-stone-700 dark:text-zinc-300">
+          <input
+            type="checkbox"
+            checked={privacy.minorDataStorageAllowed}
+            disabled={!privacy.guardianConsentRecorded}
+            onChange={(e) =>
+              saveNext(
+                { minorDataStorageAllowed: e.target.checked },
+                e.target.checked
+                  ? 'Minor data storage enabled under recorded guardian consent.'
+                  : 'Minor data storage disabled.'
+              )
+            }
+          />
+          Allow minor data storage
+        </label>
+      </div>
+
+      {statusMsg && (
+        <div className="text-[11px] text-stone-600 dark:text-zinc-300">{statusMsg}</div>
+      )}
+    </div>
+  );
+};
+

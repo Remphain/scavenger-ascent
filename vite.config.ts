@@ -12,17 +12,27 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
+        useCredentials: true,
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
           name: 'SCAVENGER',
           short_name: 'SCAVENGER',
           description: 'Impartial investigative intelligence workbench for autonomous sourcing, narrative grouping, omission detection, and verified reporting.',
-          theme_color: '#1D4ED8',
-          background_color: '#F8F7F4',
+          theme_color: '#040914',
+          background_color: '#040914',
           display: 'standalone',
           start_url: '/',
           scope: '/',
+          share_target: {
+            action: '/',
+            method: 'GET',
+            params: {
+              title: 'title',
+              text: 'text',
+              url: 'url',
+            },
+          },
           icons: [
             {
               src: '/pwa-192x192.png',

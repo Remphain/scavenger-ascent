@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { formatBytes, readFileInChunksAsText } from '../lib/chunkedFileReader.ts';
 import {
   Check,
   Copy,
@@ -93,31 +94,37 @@ export const ShareModal: React.FC<ShareModalProps> = ({
     }
   };
 
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (evt) => {
-      try {
-        const content = evt.target?.result as string;
-        if (content) {
-          onImportCaseJson(content);
-          setSuccessMsg(`Imported file "${file.name}" successfully!`);
-          setTimeout(() => {
-            setSuccessMsg(null);
-            onClose();
-          }, 2000);
-        }
-      } catch (err: any) {
-        setImportErr(err?.message || 'Could not read uploaded case file.');
+    setImportErr(null);
+    setSuccessMsg(`Reading "${file.name}"... 0%`);
+    try {
+      const content = await readFileInChunksAsText(file, {
+        onProgress: (p) => {
+          setSuccessMsg(
+            `Reading "${file.name}": ${p.percent}% (${formatBytes(p.loadedBytes)} / ${formatBytes(p.totalBytes)})`
+          );
+        },
+      });
+      if (content) {
+        onImportCaseJson(content);
+        setSuccessMsg(`Imported file "${file.name}" successfully!`);
+        setTimeout(() => {
+          setSuccessMsg(null);
+          onClose();
+        }, 2000);
       }
-    };
-    reader.readAsText(file);
+    } catch (err: any) {
+      setSuccessMsg(null);
+      setImportErr(err?.message || 'Could not read uploaded case file.');
+    }
+    e.target.value = '';
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
-      <div className="bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-xl shadow-xl max-w-xl w-full p-6 space-y-5 max-h-[90vh] overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
+      <div className="bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-xl shadow-xl max-w-xl w-full p-4 sm:p-6 space-y-4 sm:space-y-5 max-h-[90dvh] overflow-y-auto">
         <div className="flex items-center justify-between border-b border-stone-200 dark:border-zinc-800 pb-3">
           <div className="flex items-center gap-2">
             <Share2 className="w-5 h-5 text-blue-600 dark:text-blue-400" />

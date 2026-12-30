@@ -55,6 +55,15 @@ import {
 } from '../lib/selfLearningEngine.ts';
 import { computePubKey, uid } from '../lib/scav.ts';
 import { BuuUpdaterPanel } from './BuuUpdaterPanel.tsx';
+import { CognitiveArchPanel } from './CognitiveArchPanel.tsx';
+import { SelfImprovementPanel } from './SelfImprovementPanel.tsx';
+import { observeHostEvent } from '../lib/selfImprovementGraph.ts';
+import {
+  getInitialOrRepairedPacks,
+  listPackSnapshots,
+  rollbackPackToSnapshot,
+  savePackSnapshot,
+} from '../lib/declarativePacks.ts';
 import { UniversityFacultiesDirectory } from './UniversityFacultiesDirectory.tsx';
 import { SchoolCurriculumDirectory } from './SchoolCurriculumDirectory.tsx';
 import { InvestigationAcademyDirectory } from './InvestigationAcademyDirectory.tsx';
@@ -66,6 +75,14 @@ import {
   getMergedGlobalFaculties,
   type DepartmentDiscipline,
 } from '../data/universityFaculties.ts';
+import {
+  loadUpgradeProposals,
+  logDecision,
+  saveUpgradeProposals,
+  type UpgradeProposalCard,
+} from '../lib/spine.ts';
+import { PlaybooksAndLoopPanel } from './PlaybooksAndLoopPanel.tsx';
+import { MemoryAndApprovalPanel } from './MemoryAndApprovalPanel.tsx';
 
 import type { UpgradeSubTabKey } from '../lib/navigation.ts';
 
@@ -83,7 +100,7 @@ interface UpgradeDiagnosticsTabProps {
     interfaceCrests?: Record<string, { letter: string; motif: string; accent: string }>;
   }) => void;
   onRecordAuditNote: (note: string) => void;
-  onNavigate: (tab: TabKey) => void;
+  onNavigate: (tab: TabKey, opts?: any) => void;
   onOpenCreatorBriefing?: () => void;
 }
 
@@ -231,6 +248,12 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
     };
   }, []);
 
+  useEffect(() => {
+    const syncPacks = () => setPacks(getInitialOrRepairedPacks());
+    window.addEventListener('scavenger-packs-updated', syncPacks);
+    return () => window.removeEventListener('scavenger-packs-updated', syncPacks);
+  }, []);
+
   // Autonomously synthesize courses, tests & exams whenever papers or case docs grow
   useEffect(() => {
     runAutonomousCurriculumSync({
@@ -272,6 +295,10 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
     setPackErr(null);
     try {
       const list = parseAndValidatePacks(rawText);
+      const snapId = savePackSnapshot(
+        packs,
+        `Before installing ${list.length} pack(s): ${list.map((p) => p.id).slice(0, 3).join(', ')}`
+      );
       let next = [...packs];
       for (const valid of list) {
         const installed: DeclarativePack = {
@@ -280,7 +307,7 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
           installedAt: new Date().toISOString(),
         };
         next = [installed, ...next.filter((p) => p.id !== installed.id)];
-        onRecordAuditNote(`Installed JSON upgrade pack "${installed.name}" (${installed.type})`);
+        onRecordAuditNote(`Installed JSON upgrade pack "${installed.name}" (${installed.type}) [snapshot: ${snapId}]`);
       }
       persistPacks(next);
       for (const valid of list) {
@@ -565,7 +592,15 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
           );
         }
       } catch (err: any) {
-        setPackErr(`Connector "${pack.name}" error: ${err?.message || 'Request failed'}`);
+        const msg = err?.message || 'Request failed';
+        setPackErr(`Connector "${pack.name}" error: ${msg}`);
+        observeHostEvent({
+          type: 'failure',
+          source: `upgrade_centre:connector:${pack.id}`,
+          summary: `Connector "${pack.name}" failed: ${msg}`,
+          expected: 'Declarative HTTPS connector returns valid JSON items.',
+          evidence_ref: `connector:${pack.id}:${Date.now()}`,
+        });
       } finally {
         setRunningPackId(null);
       }
@@ -793,53 +828,51 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
         activeCaseQuestion: activeCase.question,
       });
 
-      let nextPacks = [...packs];
-      let liveInstalledCount = 0;
+      const existingProposals = loadUpgradeProposals();
+      const drafted: UpgradeProposalCard[] = [];
       for (const rawPack of loopRes.synthesizedPacks || []) {
         try {
           const valid = validateDeclarativePack(rawPack);
-          const installed: DeclarativePack = {
-            ...valid,
-            enabled: true,
-            installedAt: new Date().toISOString(),
-          };
-          nextPacks = [installed, ...nextPacks.filter((p) => p.id !== installed.id)];
-          liveInstalledCount++;
-          onRecordAuditNote(
-            `[Self-Upgrade Loop] Validated & ingested "${installed.name}" (${installed.type})`
-          );
-          if (installed.type === 'ui-customizer') {
-            onApplyUiCustomizer?.({
-              appTitle: installed.data?.appTitle,
-              subtitle: installed.data?.subtitle,
-              coachTip: installed.data?.coachTip,
-              crestBehavior: installed.data?.crestBehavior,
-              interfaceCrests: installed.data?.interfaceCrests,
-            });
-          } else if (installed.type === 'theme') {
-            const root = document.documentElement;
-            for (const [k, v] of Object.entries(installed.data || {})) {
-              if (k.startsWith('--') && typeof v === 'string') {
-                root.style.setProperty(k, v);
-              }
-            }
-          }
+          drafted.push({
+            id: `prop_diag_${valid.id}_${Date.now().toString(36)}`,
+            createdAt: new Date().toISOString(),
+            playbookId: 'system-diagnosis-proposal',
+            title: valid.name,
+            diff: `Draft ${valid.type} pack "${valid.name}" (id: ${valid.id}) — not installed yet.`,
+            citations: [],
+            replaySummary: 'not-checked (awaiting owner review before install)',
+            whatImproved: `Candidate ${valid.type} improvement "${valid.name}" drafted from system diagnosis.`,
+            whatMightBreak: 'May alter pack rules or display settings; review before approving.',
+            couldNotTest: 'Phone/APK runtime behavior not tested.',
+            budgetCost: '0 tokens (proposal saved locally)',
+            status: 'pending_approval',
+            packPayload: [valid as unknown as Record<string, unknown>],
+          });
         } catch {
           // Skip invalid candidate safely
         }
       }
 
-      if (liveInstalledCount > 0) {
-        persistPacks(nextPacks);
+      if (drafted.length > 0) {
+        saveUpgradeProposals([...drafted, ...existingProposals]);
+        logDecision(
+          'user',
+          'settings_more',
+          `Drafted ${drafted.length} diagnosis proposal(s) awaiting owner approval. Nothing installed.`
+        );
+        onRecordAuditNote(
+          `[Diagnosis Proposal] Saved ${drafted.length} candidate proposal(s) for owner approval (nothing installed).`
+        );
       }
+
       setEvoState(loopRes.state);
       setSelfLoopResult(loopRes);
       setDiagRefreshedAt(new Date().toISOString());
       setEvoMsg(
-        `Closed loop complete: ingested ${loopRes.academicMaterialsAdded} reference paper(s), validated & installed ${liveInstalledCount} JSON upgrade(s), flagged ${loopRes.codeRebuildItems.length} item(s) for code/APK rebuild.`
+        `Diagnosis complete (nothing installed automatically): ${drafted.length} proposal(s) queued for owner approval in Self-Improvement & Playbooks, ${loopRes.academicMaterialsAdded} reference item(s) noted, ${loopRes.codeRebuildItems.length} item(s) need a code rebuild.`
       );
     } catch (err: any) {
-      setEvoMsg(err?.message || 'Closed-loop self-upgrade failed.');
+      setEvoMsg(err?.message || 'Diagnosis proposal run failed.');
     } finally {
       setIsRunningSelfLoop(false);
     }
@@ -882,6 +915,12 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
               <span>Settings &amp; Tools · JSON Upgrade Studio ({packs.length})</span>
             </>
           )}
+          {subTab === 'nervous_system' && (
+            <>
+              <Activity className="w-4 h-4 text-blue-600" />
+              <span>Upgrade Centre · Self-Improvement Nervous System &amp; Experience Graph</span>
+            </>
+          )}
           {subTab === 'buu_updater' && (
             <>
               <Sparkles className="w-4 h-4 text-blue-600" />
@@ -894,10 +933,45 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
               <span>Settings &amp; Tools · System Diagnosis</span>
             </>
           )}
+          {subTab === 'memory_loop' && (
+            <>
+              <ShieldCheck className="w-4 h-4 text-blue-600" />
+              <span>Settings &amp; Tools · Memory Vault &amp; 7-Test Loop</span>
+            </>
+          )}
         </div>
-        <span className="text-[11px] font-mono text-stone-500 dark:text-zinc-400">
-          Auto-Evolution: {evoState.autoEvolutionEnabled ? 'Active' : 'Paused'} · OS: {evoState.userProfile.preferredOS}
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {(['packs', 'nervous_system', 'memory_loop', 'evolution', 'diagnosis', 'buu_updater'] as const).includes(subTab as any) && (
+            <div className="flex flex-wrap items-center gap-1 text-[11px]">
+              {(
+                [
+                  { id: 'packs', label: 'Packs Studio' },
+                  { id: 'nervous_system', label: 'Experience Graph & Loop' },
+                  { id: 'memory_loop', label: 'Memory & 7-Test Loop' },
+                  { id: 'evolution', label: 'Self-Build' },
+                  { id: 'diagnosis', label: 'Diagnosis' },
+                  { id: 'buu_updater', label: 'Buu Updater' },
+                ] as const
+              ).map((tabItem) => (
+                <button
+                  key={tabItem.id}
+                  type="button"
+                  onClick={() => changeSubTab(tabItem.id)}
+                  className={`px-2 py-1 rounded border font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    subTab === tabItem.id
+                      ? 'bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-stone-900 dark:border-zinc-100'
+                      : 'border-stone-300 dark:border-zinc-700 text-stone-600 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
+                  }`}
+                >
+                  {tabItem.label}
+                </button>
+              ))}
+            </div>
+          )}
+          <span className="text-[11px] font-mono tabular-nums text-stone-500 dark:text-zinc-400">
+            Snapshots: {listPackSnapshots().length} · OS: {evoState.userProfile.preferredOS}
+          </span>
+        </div>
       </div>
 
       {evoMsg && (
@@ -907,6 +981,13 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
             Dismiss
           </button>
         </div>
+      )}
+
+      {subTab === 'memory_loop' && (
+        <MemoryAndApprovalPanel
+          auditEntries={activeCase.audit}
+          onRecordAuditNote={onRecordAuditNote}
+        />
       )}
 
       {/* SUB-TAB: UNIVERSITY SELF-LEARNING, INGESTION & TRANSLATOR */}
@@ -1257,11 +1338,18 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
 
       {subTab === 'academy' && (
         <section className="space-y-4">
-          <ActiveCurriculumEngineBar
-            preferredScope="balanced"
-            onRecordAuditNote={onRecordAuditNote}
-          />
-          <InvestigationAcademyDirectory onRecordAuditNote={onRecordAuditNote} />
+          <div className="p-4 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-stone-700 dark:text-zinc-300">
+              Investigation Academy now lives under <strong>Education → Lifelong Learning</strong>.
+            </span>
+            <button
+              type="button"
+              onClick={() => onNavigate('education')}
+              className="px-3 py-1.5 rounded-md bg-blue-700 text-white font-semibold hover:bg-blue-800"
+            >
+              Open Education Hub
+            </button>
+          </div>
         </section>
       )}
 
@@ -1357,7 +1445,7 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
                   className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-md hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
-                  {isRunningSelfLoop ? 'Diagnosing & Ingesting...' : 'Run Self-Diagnosis -> Synthesize -> Ingest'}
+                  {isRunningSelfLoop ? 'Drafting Proposals...' : 'Draft Proposals (Owner Approval Required)'}
                 </button>
               </div>
 
@@ -1876,6 +1964,41 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
           </div>
         )}
 
+        {/* Upgrade Centre Snapshot Rollback Strip */}
+        {(() => {
+          const snaps = listPackSnapshots();
+          if (snaps.length === 0) return null;
+          const latest = snaps[0];
+          return (
+            <div className="p-3 bg-stone-50 dark:bg-zinc-950 border border-stone-200 dark:border-zinc-800 rounded-md flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="min-w-0">
+                <span className="font-semibold text-stone-900 dark:text-zinc-100">
+                  Upgrade Centre Rollback Checkpoint ({snaps.length}):
+                </span>{' '}
+                <span className="font-mono text-[11px] text-stone-600 dark:text-zinc-400">
+                  {latest.snapshotId} · {latest.packCount} packs · {latest.reason}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    const res = rollbackPackToSnapshot(latest.snapshotId);
+                    setPacks(getInitialOrRepairedPacks());
+                    onRecordAuditNote(`Rolled back Upgrade Centre packs to ${latest.snapshotId}`);
+                    setPackMsg(`Reverted Upgrade Centre to snapshot ${latest.snapshotId} (${res.packCount} packs).`);
+                  } catch (err: any) {
+                    setPackErr(err?.message || 'Snapshot rollback failed.');
+                  }
+                }}
+                className="px-3 py-1.5 border border-stone-300 dark:border-zinc-700 rounded hover:bg-stone-100 dark:hover:bg-zinc-800 font-medium whitespace-nowrap"
+              >
+                Revert to Previous Snapshot
+              </button>
+            </div>
+          );
+        })()}
+
         {/* Installed JSON Packs List */}
         <div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1965,37 +2088,121 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
                   </div>
 
                   {activeChecklistId === pack.id && pack.type === 'framework' && (
-                    <div className="mt-2 p-3 bg-stone-50 dark:bg-zinc-950 border border-stone-200 dark:border-zinc-800 rounded space-y-2">
-                      <div className="font-semibold text-stone-800 dark:text-zinc-200">
-                        {pack.data.title}
+                    <div className="mt-2 p-3 bg-stone-50 dark:bg-zinc-950 border border-stone-200 dark:border-zinc-800 rounded space-y-3 min-w-0">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="font-semibold text-stone-800 dark:text-zinc-200 break-words">
+                            {pack.data.title}
+                            {pack.data.category ? ` · ${pack.data.category}` : ''}
+                          </div>
+                          {pack.data.operating_principle && (
+                            <p className="text-[11px] text-stone-600 dark:text-zinc-400 mt-0.5 break-words">
+                              {pack.data.operating_principle}
+                            </p>
+                          )}
+                        </div>
+                        {pack.id === 'scav-squeeze-through-001' && onNavigate && (
+                          <button
+                            type="button"
+                            onClick={() => onNavigate('chronology')}
+                            className="px-3 py-1.5 text-xs font-semibold bg-[#2962FF] text-white rounded hover:bg-blue-700 whitespace-nowrap self-start sm:self-auto"
+                          >
+                            Open in Investigation
+                          </button>
+                        )}
                       </div>
-                      {(pack.data.stages || []).map((stage: string, idx: number) => {
-                        const ck = `${pack.id}_${idx}`;
-                        return (
-                          <label key={ck} className="flex items-start gap-2 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={Boolean(checkedStages[ck])}
-                              onChange={(e) =>
-                                setCheckedStages((prev) => ({
-                                  ...prev,
-                                  [ck]: e.target.checked,
-                                }))
-                              }
-                              className="mt-0.5"
-                            />
-                            <span
-                              className={
-                                checkedStages[ck]
-                                  ? 'line-through text-stone-400 dark:text-zinc-500'
-                                  : 'text-stone-700 dark:text-zinc-300'
-                              }
-                            >
-                              {stage}
-                            </span>
-                          </label>
-                        );
-                      })}
+
+                      {Array.isArray(pack.data.investigation_stages) && pack.data.investigation_stages.length > 0 ? (
+                        <div className="space-y-2.5">
+                          {pack.data.investigation_stages.map((st: any, idx: number) => {
+                            const ck = `${pack.id}_${idx}`;
+                            return (
+                              <div
+                                key={ck}
+                                className="p-2.5 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded space-y-1.5"
+                              >
+                                <label className="flex items-start gap-2 cursor-pointer font-semibold">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(checkedStages[ck])}
+                                    onChange={(e) =>
+                                      setCheckedStages((prev) => ({
+                                        ...prev,
+                                        [ck]: e.target.checked,
+                                      }))
+                                    }
+                                    className="mt-0.5 shrink-0"
+                                  />
+                                  <span
+                                    className={`break-words ${
+                                      checkedStages[ck]
+                                        ? 'line-through text-stone-400 dark:text-zinc-500'
+                                        : 'text-stone-800 dark:text-zinc-200'
+                                    }`}
+                                  >
+                                    Stage {st.stage ?? idx + 1}: {st.name}
+                                  </span>
+                                </label>
+                                {Array.isArray(st.questions) && st.questions.length > 0 && (
+                                  <ul className="pl-6 list-disc space-y-0.5 text-[11px] text-stone-600 dark:text-zinc-400">
+                                    {st.questions.map((q: string, qi: number) => (
+                                      <li key={qi} className="break-words">{q}</li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          {(pack.data.stages || []).map((stage: string, idx: number) => {
+                            const ck = `${pack.id}_${idx}`;
+                            return (
+                              <label key={ck} className="flex items-start gap-2 cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  checked={Boolean(checkedStages[ck])}
+                                  onChange={(e) =>
+                                    setCheckedStages((prev) => ({
+                                      ...prev,
+                                      [ck]: e.target.checked,
+                                    }))
+                                  }
+                                  className="mt-0.5 shrink-0"
+                                />
+                                <span
+                                  className={`break-words ${
+                                    checkedStages[ck]
+                                      ? 'line-through text-stone-400 dark:text-zinc-500'
+                                      : 'text-stone-700 dark:text-zinc-300'
+                                  }`}
+                                >
+                                  {stage}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {Array.isArray(pack.data.relationship_classifications) && (
+                        <div className="pt-2 border-t border-stone-200 dark:border-zinc-800">
+                          <div className="text-[11px] font-semibold text-stone-700 dark:text-zinc-300 mb-1">
+                            Relationship Classifications ({pack.data.relationship_classifications.length})
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {pack.data.relationship_classifications.map((cls: string) => (
+                              <span
+                                key={cls}
+                                className="px-2 py-0.5 text-[10px] rounded bg-stone-200/70 dark:bg-zinc-800 text-stone-700 dark:text-zinc-300"
+                              >
+                                {cls}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -2203,7 +2410,7 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold bg-emerald-700 text-white rounded-md hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
-              {isRunningSelfLoop ? 'Feeding Report & Upgrading...' : 'Feed Report Into Self & Auto-Upgrade'}
+              {isRunningSelfLoop ? 'Drafting Proposals...' : 'Draft Proposals From Report (No Auto-Install)'}
             </button>
           </div>
         </div>
@@ -2513,6 +2720,24 @@ export const UpgradeDiagnosticsTab: React.FC<UpgradeDiagnosticsTabProps> = ({
           </div>
         </div>
       </section>
+      )}
+
+      {subTab === 'nervous_system' && (
+        <div className="space-y-6">
+          <CognitiveArchPanel
+            activeCase={activeCase}
+            onRecordAuditNote={onRecordAuditNote}
+            onNavigate={onNavigate}
+          />
+          <PlaybooksAndLoopPanel />
+          <SelfImprovementPanel
+            activeCase={activeCase}
+            packs={packs}
+            customSpecs={customSpecs}
+            onRecordAuditNote={onRecordAuditNote}
+            onPacksChanged={() => setPacks(getInitialOrRepairedPacks())}
+          />
+        </div>
       )}
 
       {subTab === 'buu_updater' && (

@@ -292,9 +292,46 @@ export const AiRouterPanel: React.FC<AiRouterPanelProps> = ({
   const healthyFree = safeProviders.filter(
     (p) => p.tier === 'free' && p.health?.status === 'healthy'
   ).length;
+  const healthyPaid = safeProviders.filter(
+    (p) =>
+      p.tier === 'paid' &&
+      p.health?.status === 'healthy' &&
+      safePolicy.allowPaidUsage &&
+      (safePolicy.paidAuthorizedProviderIds || []).includes(p.id)
+  ).length;
+  const aiHelpersReady = healthyFree + healthyPaid > 0;
 
   return (
     <div className="space-y-4 text-xs">
+      {/* Plain-English Readiness Banner */}
+      <div
+        className={`p-3.5 rounded-lg border flex items-start gap-2.5 ${
+          aiHelpersReady
+            ? 'bg-emerald-50/70 dark:bg-emerald-950/20 border-emerald-200 dark:border-emerald-900/50 text-emerald-900 dark:text-emerald-200'
+            : 'bg-slate-50 dark:bg-[#131722] border-slate-200 dark:border-[#2A2E39] text-slate-700 dark:text-slate-200'
+        }`}
+      >
+        {aiHelpersReady ? (
+          <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+        ) : (
+          <AlertTriangle className="w-4 h-4 text-amber-500 shrink-0 mt-0.5" />
+        )}
+        <div className="space-y-0.5">
+          <div className="font-semibold">
+            {aiHelpersReady
+              ? 'AI helpers are ready (free-first mode)'
+              : 'Running safely in offline manual mode — no AI key active right now'}
+          </div>
+          <p className="text-[11px] opacity-90 leading-relaxed">
+            {aiHelpersReady
+              ? `You have ${healthyFree} free${
+                  healthyPaid > 0 ? ` and ${healthyPaid} approved paid` : ''
+                } AI helper${healthyFree + healthyPaid === 1 ? '' : 's'} connected. Everything else in the app keeps working offline too.`
+              : "That's completely fine. Your Library, School & University courses, Business checkup, free article search, Claim Check, and manual reports all work normally without any keys."}
+          </p>
+        </div>
+      </div>
+
       {/* Summary Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div className="p-3 rounded-md bg-slate-50 dark:bg-[#131722] border border-slate-200 dark:border-[#2A2E39]">

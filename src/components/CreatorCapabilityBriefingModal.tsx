@@ -38,7 +38,7 @@ export const CreatorCapabilityBriefingModal: React.FC<CreatorCapabilityBriefingM
   onClose,
   installedPacks,
   activeCase,
-  userEmail = 'lizosiyabonga@gmail.com',
+  userEmail = '',
 }) => {
   const [copied, setCopied] = useState(false);
   const [activeSection, setActiveSection] = useState<'brief' | 'updates' | 'capabilities' | 'markdown'>('brief');
@@ -82,17 +82,17 @@ export const CreatorCapabilityBriefingModal: React.FC<CreatorCapabilityBriefingM
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-150">
-      <div className="bg-white dark:bg-[#131722] border border-stone-200 dark:border-stone-800 rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-150">
+      <div className="bg-white dark:bg-[#131722] border border-stone-200 dark:border-stone-800 rounded-2xl w-full max-w-4xl max-h-[90dvh] flex flex-col shadow-2xl overflow-hidden">
         {/* Modal Top Bar */}
-        <div className="px-6 py-4 border-b border-stone-200 dark:border-stone-800 flex items-center justify-between bg-stone-50/80 dark:bg-[#1E222D]">
-          <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-blue-600/10 text-blue-600 dark:text-blue-400 border border-blue-600/20">
+        <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-stone-200 dark:border-stone-800 flex items-center justify-between gap-2 bg-stone-50/80 dark:bg-[#1E222D]">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2 rounded-xl bg-blue-600/10 text-blue-600 dark:text-blue-400 border border-blue-600/20 shrink-0">
               <UserCheck className="w-5 h-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base font-bold text-stone-900 dark:text-zinc-100">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm sm:text-base font-bold text-stone-900 dark:text-zinc-100">
                   Creator &amp; Lead Engineer Dossier
                 </h2>
                 <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 font-semibold border border-emerald-500/30">
@@ -106,14 +106,14 @@ export const CreatorCapabilityBriefingModal: React.FC<CreatorCapabilityBriefingM
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-zinc-200 hover:bg-stone-200/50 dark:hover:bg-zinc-800 transition-colors"
+            className="p-1.5 rounded-lg text-stone-400 hover:text-stone-700 dark:hover:text-zinc-200 hover:bg-stone-200/50 dark:hover:bg-zinc-800 transition-colors shrink-0 min-w-[36px] min-h-[36px] flex items-center justify-center"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Section Navigation Tabs */}
-        <div className="px-6 py-2.5 border-b border-stone-200 dark:border-stone-800 flex items-center gap-2 bg-stone-100/50 dark:bg-[#181C27] text-xs">
+        <div className="px-4 sm:px-6 py-2.5 border-b border-stone-200 dark:border-stone-800 flex flex-wrap items-center gap-2 bg-stone-100/50 dark:bg-[#181C27] text-xs">
           <button
             onClick={() => setActiveSection('brief')}
             className={`px-3 py-1.5 rounded-md font-semibold transition-colors ${

@@ -8,6 +8,7 @@ import {
   Flame,
   Globe,
   Loader2,
+  MapPin,
   Pause,
   Play,
   Plus,
@@ -37,6 +38,7 @@ import {
   updateAscentPermissionsApi,
   updateAscentTaskApi,
 } from '../lib/api.ts';
+import { getSaHubById, loadSelectedSaHubState } from '../lib/saGeoMatcher.ts';
 
 interface Props {
   state: AscentEcosystemState;
@@ -56,6 +58,7 @@ export const AscentTaskManagerTab: React.FC<Props> = ({
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [confirmDeleteTaskId, setConfirmDeleteTaskId] = useState<string | null>(null);
 
   // New task form state
   const [newTaskName, setNewTaskName] = useState('');
@@ -97,9 +100,9 @@ export const AscentTaskManagerTab: React.FC<Props> = ({
   };
 
   const handleDeleteTask = async (id: string, name: string) => {
-    if (!confirm(`Delete task "${name}"?`)) return;
     try {
       const res = await deleteAscentTaskApi(id);
+      setConfirmDeleteTaskId(null);
       onStateUpdate(res.state);
       setActionMsg(`Deleted task "${name}".`);
     } catch (err: any) {
@@ -111,9 +114,15 @@ export const AscentTaskManagerTab: React.FC<Props> = ({
     setRunningRoutine(type);
     setError(null);
     try {
-      const res = await runAscentRoutineApi(type, { activeCase });
+      const saState = loadSelectedSaHubState();
+      const res = await runAscentRoutineApi(type, { activeCase, saHubId: saState.hubId });
       onStateUpdate(res.state);
-      setActionMsg(`Routine "${type}" completed.`);
+      const activeHubName = getSaHubById(saState.hubId).name;
+      setActionMsg(
+        type === 'morning_briefing'
+          ? `Morning & SA Local Briefing (${activeHubName}) completed.`
+          : `Routine "${type}" completed.`
+      );
     } catch (err: any) {
       setError(err?.message || 'Failed to run routine.');
     } finally {
@@ -154,7 +163,7 @@ export const AscentTaskManagerTab: React.FC<Props> = ({
 
   const handleRequestBrowserNotifications = async () => {
     if (!('Notification' in window)) {
-      alert('Browser notifications are not supported in this environment.');
+      setError('Browser notifications are not supported in this browser.');
       return;
     }
     const perm = await Notification.requestPermission();
@@ -265,29 +274,41 @@ export const AscentTaskManagerTab: React.FC<Props> = ({
         </div>
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {/* Morning Routine */}
+          {/* Morning + SA Local Routine */}
           <div className="rounded-lg border border-slate-800 bg-slate-950/70 p-3 flex flex-col justify-between space-y-2">
             <div>
-              <div className="flex items-center justify-between">
-                <span className="font-semibold text-slate-200 text-xs">🌅 Morning Briefing</span>
+              <div className="flex items-center justify-between gap-1">
+                <span className="font-semibold text-slate-200 text-xs">🌅 Morning &amp; SA Local Briefing</span>
                 <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[9px] text-slate-300">07:00 Daily</span>
               </div>
               <p className="text-[11px] text-slate-400 mt-1">
-                Global weather, market open, overnight news wires &amp; critical alerts.
+                SA hub ({getSaHubById(loadSelectedSaHubState().hubId).name}) businesses &amp; growth, weather, market open &amp; alerts.
               </p>
             </div>
-            <button
-              disabled={runningRoutine === 'morning_briefing'}
-              onClick={() => handleRunRoutine('morning_briefing')}
-              className="flex items-center justify-center gap-1 rounded bg-slate-800 px-2 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40"
-            >
-              {runningRoutine === 'morning_briefing' ? (
-                <Loader2 className="h-3 w-3 animate-spin" />
-              ) : (
-                <Play className="h-3 w-3 text-emerald-400" />
+            <div className="space-y-1.5">
+              <button
+                disabled={runningRoutine === 'morning_briefing'}
+                onClick={() => handleRunRoutine('morning_briefing')}
+                className="w-full flex items-center justify-center gap-1 rounded bg-slate-800 px-2 py-2 text-xs font-medium text-slate-200 hover:bg-slate-700 disabled:opacity-40"
+              >
+                {runningRoutine === 'morning_briefing' ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Play className="h-3 w-3 text-emerald-400" />
+                )}
+                Run Briefing Now
+              </button>
+              {onNavigateSection && (
+                <button
+                  type="button"
+                  onClick={() => onNavigateSection('local_sa')}
+                  className="w-full flex items-center justify-center gap-1 rounded border border-slate-700 px-2 py-1.5 text-[11px] font-medium text-emerald-300 hover:border-emerald-500"
+                >
+                  <MapPin className="h-3 w-3" />
+                  Switch SA City / Township
+                </button>
               )}
-              Run Routine Now
-            </button>
+            </div>
           </div>
 
           {/* Global Weather Monitor */}
@@ -444,12 +465,32 @@ export const AscentTaskManagerTab: React.FC<Props> = ({
                           </>
                         )}
                       </button>
-                      <button
-                        onClick={() => handleDeleteTask(task.id, task.name)}
-                        className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:text-rose-400 hover:border-rose-900"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {confirmDeleteTaskId === task.id ? (
+                        <span className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteTask(task.id, task.name)}
+                            className="rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-700"
+                          >
+                            Confirm Delete
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteTaskId(null)}
+                            className="rounded-lg border border-slate-700 px-2 py-1 text-xs text-slate-300"
+                          >
+                            Cancel
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteTaskId(task.id)}
+                          className="rounded-lg border border-slate-800 bg-slate-900 p-1.5 text-slate-400 hover:text-rose-400 hover:border-rose-900"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
 

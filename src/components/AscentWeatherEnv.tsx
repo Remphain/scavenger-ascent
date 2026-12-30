@@ -19,6 +19,12 @@ import {
   searchAscentWeatherLocationsApi,
   updateAscentPermissionsApi,
 } from '../lib/api.ts';
+import {
+  loadSelectedSaHubState,
+  matchSaCoordinates,
+  saveSelectedSaHubState,
+} from '../lib/saGeoMatcher.ts';
+import { SA_LOCAL_HUBS } from '../data/saLocalHubs.ts';
 
 interface Props {
   state: AscentEcosystemState;
@@ -27,17 +33,26 @@ interface Props {
 }
 
 const CITY_PRESETS = [
+  { label: 'Johannesburg, SA', lat: -26.2041, lon: 28.0473, country: 'South Africa' },
+  { label: 'Soweto Township, SA', lat: -26.2485, lon: 27.854, country: 'South Africa' },
+  { label: 'Alexandra Township, SA', lat: -26.1037, lon: 28.0972, country: 'South Africa' },
+  { label: 'Pretoria / Tshwane, SA', lat: -25.7479, lon: 28.2293, country: 'South Africa' },
+  { label: 'Mamelodi Township, SA', lat: -25.7167, lon: 28.3667, country: 'South Africa' },
+  { label: 'Cape Town, SA', lat: -33.9249, lon: 18.4241, country: 'South Africa' },
+  { label: 'Khayelitsha Township, SA', lat: -34.0402, lon: 18.6776, country: 'South Africa' },
+  { label: 'Durban (eThekwini), SA', lat: -29.8587, lon: 31.0218, country: 'South Africa' },
+  { label: 'Umlazi Township, SA', lat: -29.9692, lon: 30.8886, country: 'South Africa' },
+  { label: 'Gqeberha (Port Elizabeth), SA', lat: -33.9608, lon: 25.6022, country: 'South Africa' },
+  { label: 'Mdantsane Township, SA', lat: -32.9482, lon: 27.7689, country: 'South Africa' },
+  { label: 'Bloemfontein & Mangaung, SA', lat: -29.0852, lon: 26.1596, country: 'South Africa' },
+  { label: 'Polokwane, SA', lat: -23.9045, lon: 29.4689, country: 'South Africa' },
+  { label: 'Mbombela (Nelspruit), SA', lat: -25.4753, lon: 30.9694, country: 'South Africa' },
   { label: 'London, UK', lat: 51.5072, lon: -0.1276, country: 'United Kingdom' },
   { label: 'New York, USA', lat: 40.7128, lon: -74.006, country: 'United States' },
   { label: 'Tokyo, Japan', lat: 35.6762, lon: 139.6503, country: 'Japan' },
-  { label: 'Frankfurt, Germany', lat: 50.1109, lon: 8.6821, country: 'Germany' },
-  { label: 'Singapore', lat: 1.3521, lon: 103.8198, country: 'Singapore' },
-  { label: 'Sydney, Australia', lat: -33.8688, lon: 151.2093, country: 'Australia' },
-  { label: 'São Paulo, Brazil', lat: -23.5505, lon: -46.6333, country: 'Brazil' },
-  { label: 'Cairo, Egypt', lat: 30.0444, lon: 31.2357, country: 'Egypt' },
-  { label: 'Pretoria, South Africa', lat: -25.7479, lon: 28.2293, country: 'South Africa' },
-  { label: 'Durban, South Africa', lat: -29.8587, lon: 31.0218, country: 'South Africa' },
 ];
+
+const SA_QUICK_SELECT_HUBS = SA_LOCAL_HUBS;
 
 export const AscentWeatherEnv: React.FC<Props> = ({ state, activeSection, onStateChange }) => {
   const [selectedLocId, setSelectedLocId] = useState<string>(state.locations[0]?.id || 'loc_home_jhb');
@@ -90,16 +105,43 @@ export const AscentWeatherEnv: React.FC<Props> = ({ state, activeSection, onStat
       navigator.geolocation.getCurrentPosition(
         async (pos) => {
           try {
+            const lat = Number(pos.coords.latitude.toFixed(4));
+            const lon = Number(pos.coords.longitude.toFixed(4));
+            const saMatch = matchSaCoordinates(lat, lon);
+            const prevSaved = loadSelectedSaHubState();
+            saveSelectedSaHubState({
+              hubId: saMatch.insideSouthAfrica ? saMatch.nearestHub.id : prevSaved.hubId,
+              lastGps: {
+                lat,
+                lon,
+                accuracyMeters: Number.isFinite(pos.coords.accuracy) ? Math.round(pos.coords.accuracy) : undefined,
+                insideSouthAfrica: saMatch.insideSouthAfrica,
+                detectedAt: new Date().toISOString(),
+                nearestHubId: saMatch.nearestHub.id,
+                nearestCityId: saMatch.nearestCity.id,
+                nearestTownshipId: saMatch.nearestTownship.id,
+              },
+            });
+
+            const locationLabel = saMatch.insideSouthAfrica
+              ? `${saMatch.nearestHub.name} (${saMatch.nearestHubDistKm} km · Device GPS)`
+              : 'Current Location (Device GPS)';
+
             const res = await manageAscentLocationApi({
               action: 'add',
-              label: 'Current Location (Device GPS)',
+              label: locationLabel,
               kind: 'current_permission',
-              lat: Number(pos.coords.latitude.toFixed(4)),
-              lon: Number(pos.coords.longitude.toFixed(4)),
+              lat,
+              lon,
+              country: saMatch.insideSouthAfrica ? 'South Africa' : undefined,
             });
             onStateChange(res.state);
             setSelectedLocId(res.state.locations[0]?.id || selectedLocId);
-            setMsg('Device coordinates acquired with explicit permission and weather forecast synced.');
+            setMsg(
+              saMatch.insideSouthAfrica
+                ? `Detected location near ${saMatch.nearestHub.name}, ${saMatch.nearestHub.province} (${saMatch.nearestHubDistKm} km). Nearest township: ${saMatch.nearestTownship.name} (${saMatch.nearestTownshipDistKm} km) · Nearest city: ${saMatch.nearestCity.name} (${saMatch.nearestCityDistKm} km). Weather forecast synced.`
+                : `Device GPS synced (${lat.toFixed(2)}, ${lon.toFixed(2)} — outside South Africa). Weather forecast updated.`
+            );
           } catch (e: any) {
             setErr(e?.message || 'Could not save current location.');
           } finally {
@@ -455,6 +497,32 @@ export const AscentWeatherEnv: React.FC<Props> = ({ state, activeSection, onStat
                 ))}
               </div>
             )}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                defaultValue=""
+                aria-label="Quick-add any South African city or township"
+                onChange={(e) => {
+                  const hub = SA_QUICK_SELECT_HUBS.find((h) => h.id === e.target.value);
+                  if (!hub) return;
+                  void handleQuickAddPlace({
+                    label: `${hub.name} (${hub.kind === 'township' ? 'Township' : 'City'}, ${hub.province})`,
+                    lat: hub.lat,
+                    lon: hub.lon,
+                    country: 'South Africa',
+                  });
+                  e.target.value = '';
+                }}
+                className="px-2.5 py-2 min-h-[40px] rounded-md bg-[#F8FAFC] dark:bg-[#131722] border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-900 dark:text-slate-100"
+              >
+                <option value="">+ Quick-add any SA City or Township ({SA_QUICK_SELECT_HUBS.length} across 9 provinces)...</option>
+                {SA_QUICK_SELECT_HUBS.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.name} — {h.kind === 'township' ? 'Township' : 'City'} ({h.province})
+                  </option>
+                ))}
+              </select>
+            </div>
 
             <div className="flex flex-wrap gap-1.5">
               {CITY_PRESETS.map((p) => (

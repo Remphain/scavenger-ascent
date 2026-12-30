@@ -1,5 +1,12 @@
-export type ExperienceMode = 'guided' | 'complete';
+export type ExperienceMode = 'simple' | 'guided' | 'advanced';
 export type OperatingSystemView = 'unified' | 'scav' | 'ascent' | 'panoptic' | 'forager';
+export type VisualTheme = 'modern' | 'classic';
+
+export function normalizeExperienceMode(raw: unknown): ExperienceMode {
+  if (raw === 'simple' || raw === 'guided' || raw === 'advanced') return raw;
+  if (raw === 'complete') return 'advanced';
+  return 'simple';
+}
 
 export type DashboardPanelId =
   | 'orchestrator'
@@ -13,6 +20,8 @@ export type DashboardPanelId =
 export interface WorkspacePreferences {
   experienceMode: ExperienceMode;
   activeOS: OperatingSystemView;
+  visualTheme: VisualTheme;
+  powerSaver: boolean;
   sidebarCollapsed: boolean;
   sidebarWidth: number;
   inspectorOpen: boolean;
@@ -71,8 +80,10 @@ export const PANEL_LABELS: Record<DashboardPanelId, { title: string; subtitle: s
 };
 
 export const DEFAULT_WORKSPACE_PREFS: WorkspacePreferences = {
-  experienceMode: 'guided',
+  experienceMode: 'simple',
   activeOS: 'unified',
+  visualTheme: 'modern',
+  powerSaver: true,
   sidebarCollapsed: false,
   sidebarWidth: 236,
   inspectorOpen: false,
@@ -104,6 +115,9 @@ export function loadWorkspacePrefs(): WorkspacePreferences {
     return {
       ...DEFAULT_WORKSPACE_PREFS,
       ...parsed,
+      experienceMode: normalizeExperienceMode(parsed.experienceMode),
+      visualTheme: parsed.visualTheme === 'classic' ? 'classic' : 'modern',
+      powerSaver: typeof parsed.powerSaver === 'boolean' ? parsed.powerSaver : true,
       sidebarWidth: Math.max(216, Math.min(340, Number(parsed.sidebarWidth) || 252)),
       inspectorWidth: Math.max(260, Math.min(440, Number(parsed.inspectorWidth) || 320)),
       panelOrder: validOrder,

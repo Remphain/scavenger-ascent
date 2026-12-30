@@ -31,6 +31,12 @@ import {
   type DeclarativePack,
 } from '../lib/declarativePacks.ts';
 import { CreatorCapabilityBriefingModal } from './CreatorCapabilityBriefingModal.tsx';
+import {
+  loadUpgradeProposals,
+  logDecision,
+  saveUpgradeProposals,
+  type UpgradeProposalCard,
+} from '../lib/spine.ts';
 
 interface HtmlToApkBuilderTabProps {
   onNavigate?: (tab: TabKey) => void;
@@ -53,7 +59,7 @@ export const HtmlToApkBuilderTab: React.FC<HtmlToApkBuilderTabProps> = ({
   const [appName, setAppName] = useState('SCAVENGER');
   const [packageName, setPackageName] = useState('com.scavenger.intelligence');
   const [versionCode, setVersionCode] = useState('103');
-  const [versionName, setVersionName] = useState('10.2.1');
+  const [versionName, setVersionName] = useState('11.5.0');
   const [orientation, setOrientation] = useState<'sensor' | 'portrait' | 'landscape'>('sensor');
   const [permissions, setPermissions] = useState<string[]>([
     'android.permission.INTERNET',
@@ -89,80 +95,47 @@ export const HtmlToApkBuilderTab: React.FC<HtmlToApkBuilderTabProps> = ({
     ? window.location.origin.replace('://ais-dev-', '://ais-pre-')
     : 'https://ais-pre-xgdlsrxozcfkf7vlogl6rt-462961510482.europe-west2.run.app';
 
-  // Autonomous Self-Healing: Inspect and auto-heal missing capabilities immediately on mount without asking
+  // Read-only inspection on mount: nothing installs or changes without owner approval
   useEffect(() => {
     try {
-      const repaired = getInitialOrRepairedPacks();
-      const res = runAutonomousInspector(activeCase, repaired, true);
+      const current = installedPacks;
+      const res = runAutonomousInspector(activeCase, current, true);
+      setInspectionResult(res);
       if (res.checks.some((c) => c.status === 'need_betterment')) {
-        const payload = res.synthesizedBundle || res.synthesizedPack;
-        const validatedList = validatePackOrBundle(payload);
-        const installedItems: DeclarativePack[] = validatedList.map((valid) => ({
-          ...valid,
-          enabled: true,
-          installedAt: new Date().toISOString(),
-        }));
-        const existingRaw = localStorage.getItem(PACK_STORAGE_KEY);
-        const existing = existingRaw ? (JSON.parse(existingRaw) as DeclarativePack[]) : [];
-        const installedIds = new Set(installedItems.map((i) => i.id));
-        const next = [...installedItems, ...existing.filter((p) => !installedIds.has(p.id))];
-        localStorage.setItem(PACK_STORAGE_KEY, JSON.stringify(next));
-
-        for (const item of installedItems) {
-          onApplyPack?.(item);
-          onRecordAuditNote?.(`Autonomously installed & activated "${item.name}"`);
-        }
-        window.dispatchEvent(new Event('scavenger-packs-updated'));
-        const cleanRes = runAutonomousInspector(activeCase, next, true);
-        setInspectionResult(cleanRes);
         setAutoAppliedMsg(
-          `Autonomous self-repair active: All detected capabilities automatically verified and applied to workspace.`
+          'Inspection found suggested improvements. Nothing was installed automatically — send them to the Upgrade Centre proposal queue for your approval.'
         );
       } else {
-        setInspectionResult(res);
+        setAutoAppliedMsg(null);
       }
     } catch {
       const res = runAutonomousInspector(activeCase, installedPacks, true);
       setInspectionResult(res);
     }
-  }, [activeCase]);
+  }, [activeCase, installedPacks]);
 
-  // Run autonomous inspection with continuous auto-repair
+  // Read-only inspection (never auto-installs or mutates workspace packs)
   const handleRunAutonomousInspection = () => {
     setRunningInspect(true);
     setAutoAppliedMsg(null);
     try {
-      const currentPacks = getInitialOrRepairedPacks();
-      let res = runAutonomousInspector(activeCase, currentPacks, true);
-      if (res.checks.some((c) => c.status === 'need_betterment')) {
-        const payload = res.synthesizedBundle || res.synthesizedPack;
-        const validatedList = validatePackOrBundle(payload);
-        const installedItems: DeclarativePack[] = validatedList.map((valid) => ({
-          ...valid,
-          enabled: true,
-          installedAt: new Date().toISOString(),
-        }));
-        const installedIds = new Set(installedItems.map((i) => i.id));
-        const next = [...installedItems, ...currentPacks.filter((p) => !installedIds.has(p.id))];
-        localStorage.setItem(PACK_STORAGE_KEY, JSON.stringify(next));
-        for (const item of installedItems) {
-          onApplyPack?.(item);
-          onRecordAuditNote?.(`Autonomously repaired "${item.name}"`);
-        }
-        window.dispatchEvent(new Event('scavenger-packs-updated'));
-        res = runAutonomousInspector(activeCase, next, true);
-        setAutoAppliedMsg('Autonomously fixed and verified all checks without manual intervention.');
-      }
+      const currentPacks = installedPacks;
+      const res = runAutonomousInspector(activeCase, currentPacks, true);
       setInspectionResult(res);
-      setFeedbackMsg(`Autonomous inspection completed: ${res.summary}`);
+      if (res.checks.some((c) => c.status === 'need_betterment')) {
+        setAutoAppliedMsg(
+          'Suggested improvements found (read-only check). Nothing was installed. Click "Draft Proposal for Owner Approval" to review in Upgrade Centre.'
+        );
+      }
+      setFeedbackMsg(`Read-only inspection completed: ${res.summary}`);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Autonomous inspection failed.');
+      setErrorMsg(err?.message || 'Inspection failed.');
     } finally {
       setRunningInspect(false);
     }
   };
 
-  // Direct native APK compilation and secure cryptographic signing
+  // Export real Capacitor + Gradle Android Build Kit (.zip)
   const handleCompileSignedApk = async () => {
     setCompilingApk(true);
     setErrorMsg(null);
@@ -180,50 +153,53 @@ export const HtmlToApkBuilderTab: React.FC<HtmlToApkBuilderTabProps> = ({
         }),
       });
       const j = await res.json();
-      if (!res.ok) throw new Error(j.error || 'APK compilation failed');
+      if (!res.ok) throw new Error(j.error || 'Android build kit export failed');
       setCompiledApkResult(j);
-      setFeedbackMsg(`Successfully compiled & cryptographically signed APK: ${j.fileName} (${(j.fileSize / 1024).toFixed(1)} KB)`);
+      setFeedbackMsg(`Android Build Kit ready: ${j.fileName} (${(j.fileSize / 1024).toFixed(1)} KB). Compile & sign it in GitHub Actions with your private keystore.`);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Failed to compile signed APK.');
+      setErrorMsg(err?.message || 'Failed to package Android Build Kit.');
     } finally {
       setCompilingApk(false);
     }
   };
 
-  // Auto-apply synthesized JSON upgrade or bundle
+  // Queue synthesized suggestion as an owner-approval proposal card (never auto-installs)
   const handleAutoApplySynthesized = () => {
     if (!inspectionResult?.synthesizedPack) return;
     try {
       const payload = inspectionResult.synthesizedBundle || inspectionResult.synthesizedPack;
       const validatedList = validatePackOrBundle(payload);
-      const installedItems: DeclarativePack[] = validatedList.map((valid) => ({
-        ...valid,
-        enabled: true,
-        installedAt: new Date().toISOString(),
+      const existing = loadUpgradeProposals();
+      const created: UpgradeProposalCard[] = validatedList.map((valid) => ({
+        id: `prop_apk_${valid.id}_${Date.now().toString(36)}`,
+        createdAt: new Date().toISOString(),
+        playbookId: 'apk-read-only-inspector',
+        title: valid.name,
+        diff: `Suggested ${valid.type} pack "${valid.name}" (id: ${valid.id}) — not installed yet.`,
+        citations: [],
+        replaySummary: 'not-checked (awaiting owner review before replay or install)',
+        whatImproved: `Adds suggested ${valid.type} capability "${valid.name}" flagged by the read-only APK Builder inspection.`,
+        whatMightBreak: 'May alter workspace pack settings; review diff before approving.',
+        couldNotTest: 'Android APK WebView install and offline runtime — not tested on a phone.',
+        budgetCost: '0 tokens (local proposal only)',
+        status: 'pending_approval',
+        packPayload: [valid as unknown as Record<string, unknown>],
       }));
-
-      const existingRaw = localStorage.getItem(PACK_STORAGE_KEY);
-      const existing = existingRaw ? (JSON.parse(existingRaw) as DeclarativePack[]) : [];
-      const installedIds = new Set(installedItems.map((i) => i.id));
-      const next = [...installedItems, ...existing.filter((p) => !installedIds.has(p.id))];
-      localStorage.setItem(PACK_STORAGE_KEY, JSON.stringify(next));
-
-      for (const item of installedItems) {
-        onApplyPack?.(item);
-        onRecordAuditNote?.(`Autonomously installed & activated "${item.name}"`);
+      saveUpgradeProposals([...created, ...existing]);
+      logDecision(
+        'user',
+        'settings_more',
+        `Queued ${created.length} APK Builder proposal(s) for owner approval. Nothing installed.`
+      );
+      for (const item of validatedList) {
+        onRecordAuditNote?.(`Queued proposal "${item.name}" for owner approval (not installed)`);
       }
-      window.dispatchEvent(new Event('scavenger-packs-updated'));
-
-      const label =
-        installedItems.length > 1
-          ? `${installedItems.length} autonomous upgrades (${installedItems.map((i) => i.name).join(', ')})`
-          : `"${installedItems[0]?.name || inspectionResult.synthesizedPack.name}"`;
-      setAutoAppliedMsg(`Successfully auto-applied ${label} into active workspace.`);
-      setFeedbackMsg(`Autonomous betterment active. Workspace updated live.`);
-      const nextRes = runAutonomousInspector(activeCase, next, true);
-      setInspectionResult(nextRes);
+      setAutoAppliedMsg(
+        `Queued ${created.length} proposal(s) for your approval in Settings & More → Self-Improvement & Playbooks. Nothing was installed.`
+      );
+      setFeedbackMsg('Proposal saved for owner approval.');
     } catch (err: any) {
-      setErrorMsg(err?.message || 'Failed to auto-apply synthesized pack.');
+      setErrorMsg(err?.message || 'Failed to queue proposal.');
     }
   };
 
@@ -338,6 +314,42 @@ ${permissions.map((p) => `    <uses-permission android:name="${p}" />`).join('\n
           </div>
         </div>
 
+        {/* Simple 3-Step Novice Transfer Guide */}
+        <div className="p-4 rounded-lg bg-stone-50 dark:bg-[#1E222D] border border-stone-200 dark:border-[#2A2E39] space-y-2">
+          <div className="text-xs font-semibold text-stone-900 dark:text-zinc-100">
+            Simple 3-step way to move your work to a phone or another device
+          </div>
+          <ol className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-stone-600 dark:text-zinc-300">
+            <li className="p-2.5 rounded-md bg-white dark:bg-[#131722] border border-stone-200 dark:border-[#2A2E39]">
+              <strong className="text-stone-900 dark:text-white">1. Save a backup</strong>
+              <div className="mt-0.5">
+                Open Library → Starter Packs &amp; Backups and tap <em>Back up everything</em>.
+              </div>
+            </li>
+            <li className="p-2.5 rounded-md bg-white dark:bg-[#131722] border border-stone-200 dark:border-[#2A2E39]">
+              <strong className="text-stone-900 dark:text-white">2. Send the file</strong>
+              <div className="mt-0.5">
+                Share the downloaded backup file to your phone, USB drive, or cloud folder.
+              </div>
+            </li>
+            <li className="p-2.5 rounded-md bg-white dark:bg-[#131722] border border-stone-200 dark:border-[#2A2E39]">
+              <strong className="text-stone-900 dark:text-white">3. Restore it</strong>
+              <div className="mt-0.5">
+                Open the app on the new device and tap <em>Restore from backup</em> in Library.
+              </div>
+            </li>
+          </ol>
+          {onNavigate && (
+            <button
+              type="button"
+              onClick={() => onNavigate('library')}
+              className="text-xs font-semibold text-blue-700 dark:text-blue-400 hover:underline"
+            >
+              Go to Library backups →
+            </button>
+          )}
+        </div>
+
         {feedbackMsg && (
           <div className="p-3 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-300 dark:border-emerald-800 rounded-lg text-xs text-emerald-800 dark:text-emerald-300 flex items-center gap-2">
             <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -364,7 +376,7 @@ ${permissions.map((p) => `    <uses-permission android:name="${p}" />`).join('\n
             <div className="flex items-center justify-between flex-wrap gap-2">
               <div className="flex items-center gap-2 font-bold">
                 <ShieldCheck className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-                <span>Signed APK Compilation Ready: {compiledApkResult.fileName}</span>
+                <span>Android Build Kit Ready: {compiledApkResult.fileName}</span>
               </div>
               <a
                 href={compiledApkResult.downloadPath}
@@ -372,12 +384,12 @@ ${permissions.map((p) => `    <uses-permission android:name="${p}" />`).join('\n
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 bg-emerald-600 text-white rounded-lg font-semibold hover:bg-emerald-700 shadow-xs"
               >
                 <Download className="w-4 h-4" />
-                Download Signed APK ({(compiledApkResult.fileSize / 1024).toFixed(1)} KB)
+                Download Build Kit ({(compiledApkResult.fileSize / 1024).toFixed(1)} KB)
               </a>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1 font-mono text-[11px] text-stone-600 dark:text-zinc-400">
-              <div>Algorithm: <b>{compiledApkResult.signatureInfo.algorithm}</b></div>
-              <div>Issuer: <b>{compiledApkResult.signatureInfo.issuer}</b></div>
+              <div>Status: <b>{compiledApkResult.signatureInfo.algorithm}</b></div>
+              <div>Signing: <b>{compiledApkResult.signatureInfo.issuer}</b></div>
               <div>SHA-256: <code className="text-emerald-700 dark:text-emerald-300">{compiledApkResult.sha256.slice(0, 16)}...</code></div>
             </div>
           </div>
@@ -400,7 +412,7 @@ ${permissions.map((p) => `    <uses-permission android:name="${p}" />`).join('\n
             className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0 shadow-xs"
           >
             <ShieldCheck className="w-4 h-4" />
-            {compilingApk ? 'Compiling & Signing APK...' : 'Compile & Sign Signed APK'}
+            {compilingApk ? 'Packaging Build Kit...' : 'Export Android Build Kit (.zip)'}
           </button>
 
           <button
@@ -587,7 +599,7 @@ ${permissions.map((p) => `    <uses-permission android:name="${p}" />`).join('\n
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-600 text-white rounded-md hover:bg-emerald-700 transition-colors shadow-xs"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      Auto-Apply Upgrade to Workspace
+                      Draft Proposal for Owner Approval
                     </button>
                   ) : (
                     <span className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold bg-emerald-600/15 text-emerald-700 dark:text-emerald-400 rounded-md border border-emerald-500/30">
@@ -764,7 +776,7 @@ ${permissions.map((p) => `    <uses-permission android:name="${p}" />`).join('\n
               <label className="font-semibold text-stone-700 dark:text-zinc-300 block">
                 Field 4: Version Name / Display
               </label>
-              <span className="text-[10px] text-stone-500 dark:text-zinc-400 font-semibold">v10.2.1</span>
+              <span className="text-[10px] text-stone-500 dark:text-zinc-400 font-semibold">current build</span>
             </div>
             <div className="flex gap-2">
               <input
@@ -871,11 +883,11 @@ ${permissions.map((p) => `    <uses-permission android:name="${p}" />`).join('\n
             </p>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <select
               value={simulatorDevice}
               onChange={(e) => setSimulatorDevice(e.target.value as any)}
-              className="px-2.5 py-1.5 bg-stone-50 dark:bg-[#1A1E26] border border-stone-300 dark:border-stone-700 rounded-lg text-xs font-medium"
+              className="px-2.5 py-1.5 bg-stone-50 dark:bg-[#1A1E26] border border-stone-300 dark:border-stone-700 rounded-lg text-xs font-medium min-h-[38px]"
             >
               <option value="pixel">Google Pixel 8 (412x915)</option>
               <option value="galaxy">Samsung Galaxy S24 (393x873)</option>
@@ -884,7 +896,7 @@ ${permissions.map((p) => `    <uses-permission android:name="${p}" />`).join('\n
 
             <button
               onClick={() => setSimulatorOrientation((o) => (o === 'portrait' ? 'landscape' : 'portrait'))}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-stone-300 dark:border-stone-700 rounded-lg hover:bg-stone-50 dark:hover:bg-zinc-800"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-stone-300 dark:border-stone-700 rounded-lg hover:bg-stone-50 dark:hover:bg-zinc-800 min-h-[38px]"
             >
               <RotateCw className="w-3.5 h-3.5" />
               {simulatorOrientation === 'portrait' ? 'Rotate Landscape' : 'Rotate Portrait'}
@@ -892,7 +904,7 @@ ${permissions.map((p) => `    <uses-permission android:name="${p}" />`).join('\n
 
             <button
               onClick={() => setSimKey((k) => k + 1)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-stone-300 dark:border-stone-700 rounded-lg hover:bg-stone-50 dark:hover:bg-zinc-800"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium border border-stone-300 dark:border-stone-700 rounded-lg hover:bg-stone-50 dark:hover:bg-zinc-800 min-h-[38px]"
             >
               Reload Frame
             </button>
@@ -900,10 +912,10 @@ ${permissions.map((p) => `    <uses-permission android:name="${p}" />`).join('\n
         </div>
 
         {/* Simulator Frame Container */}
-        <div className="p-6 bg-stone-100 dark:bg-[#0A0D12] rounded-xl flex items-center justify-center overflow-x-auto">
+        <div className="p-2 sm:p-6 bg-stone-100 dark:bg-[#0A0D12] rounded-xl flex items-center justify-center overflow-x-auto max-w-full">
           <div
-            className={`border-8 border-stone-800 dark:border-zinc-700 rounded-[36px] overflow-hidden shadow-2xl bg-white dark:bg-[#131722] flex flex-col transition-all duration-300 ${
-              simulatorOrientation === 'portrait' ? 'w-[390px] h-[720px]' : 'w-[720px] h-[390px]'
+            className={`border-4 sm:border-8 border-stone-800 dark:border-zinc-700 rounded-[28px] sm:rounded-[36px] overflow-hidden shadow-2xl bg-white dark:bg-[#131722] flex flex-col transition-all duration-300 max-w-full ${
+              simulatorOrientation === 'portrait' ? 'w-full max-w-[390px] h-[620px] sm:h-[720px]' : 'w-full max-w-[720px] h-[360px] sm:h-[390px]'
             }`}
           >
             {/* Simulated Phone Top Notch & Status Bar */}

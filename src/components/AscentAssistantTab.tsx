@@ -73,6 +73,7 @@ export const AscentAssistantTab: React.FC<Props> = ({
   const [selectedRefAssetId, setSelectedRefAssetId] = useState('');
   const [referenceAuthorized, setReferenceAuthorized] = useState(false);
   const [uploadingRef, setUploadingRef] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
   const endRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const refUploadInputRef = useRef<HTMLInputElement | null>(null);
@@ -184,9 +185,9 @@ export const AscentAssistantTab: React.FC<Props> = ({
   };
 
   const handleClearHistory = async () => {
-    if (!confirm('Clear assistant conversation history?')) return;
     try {
       const res = await clearAscentAssistantHistoryApi();
+      setConfirmClear(false);
       onStateUpdate(res.state);
       setMessages([]);
     } catch (err: any) {
@@ -287,13 +288,33 @@ export const AscentAssistantTab: React.FC<Props> = ({
               Task Manager
             </button>
           )}
-          <button
-            onClick={handleClearHistory}
-            disabled={messages.length === 0}
-            className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/60 px-2.5 py-1.5 text-xs font-medium text-slate-400 hover:text-slate-200 disabled:opacity-40"
-          >
-            Clear Chat
-          </button>
+          {confirmClear ? (
+            <span className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void handleClearHistory()}
+                className="rounded-lg bg-rose-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-rose-700"
+              >
+                Confirm Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmClear(false)}
+                className="rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300"
+              >
+                Cancel
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setConfirmClear(true)}
+              disabled={messages.length === 0}
+              className="flex items-center gap-1 rounded-lg border border-slate-700 bg-slate-800/60 px-2.5 py-1.5 text-xs font-medium text-slate-400 hover:text-slate-200 disabled:opacity-40"
+            >
+              Clear Chat
+            </button>
+          )}
         </div>
       </div>
 

@@ -14,7 +14,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { UserGender, UserHeritage, UserProfile } from '../types/investigation.ts';
-import { getAndreInformalGreeting, loadUserProfile, saveUserProfile } from '../lib/userProfile.ts';
+import { getAndreInformalGreeting, loadUserProfile, saveUserProfile, calculateYoungerPossibleAge } from '../lib/userProfile.ts';
 import { downloadStandaloneApkHtml, getShareableAppUrl } from '../lib/apkHtmlExport.ts';
 
 interface Props {
@@ -25,9 +25,9 @@ interface Props {
 
 export const UserProfileModal: React.FC<Props> = ({ open, onClose, onResetToCleanSlate }) => {
   const [profile, setProfile] = useState<UserProfile>(loadUserProfile);
-  const [preferredName, setPreferredName] = useState(profile.preferredName || '');
-  const [gender, setGender] = useState<UserGender | ''>(profile.gender || '');
-  const [heritage, setHeritage] = useState<UserHeritage | ''>(profile.heritage || '');
+  const [firstName, setFirstName] = useState(profile.firstName || profile.preferredName?.split(' ')[0] || '');
+  const [lastName, setLastName] = useState(profile.lastName || profile.preferredName?.split(' ').slice(1).join(' ') || '');
+  const [birthYear, setBirthYear] = useState<string>(profile.birthYear ? String(profile.birthYear) : '');
   const [roleOrCallsign, setRoleOrCallsign] = useState(profile.roleOrCallsign || '');
   const [agencyOrDesk, setAgencyOrDesk] = useState(profile.agencyOrDesk || '');
   const [savedSuccess, setSavedSuccess] = useState(false);
@@ -35,34 +35,39 @@ export const UserProfileModal: React.FC<Props> = ({ open, onClose, onResetToClea
   const [isCompilingApk, setIsCompilingApk] = useState(false);
   const [apkDownloadUrl, setApkDownloadUrl] = useState<string | null>(null);
   const [apkError, setApkError] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
 
   useEffect(() => {
     if (open) {
       const p = loadUserProfile();
       setProfile(p);
-      setPreferredName(p.preferredName || '');
-      setGender(p.gender || '');
-      setHeritage(p.heritage || '');
+      setFirstName(p.firstName || p.preferredName?.split(' ')[0] || '');
+      setLastName(p.lastName || p.preferredName?.split(' ').slice(1).join(' ') || '');
+      setBirthYear(p.birthYear ? String(p.birthYear) : '');
       setRoleOrCallsign(p.roleOrCallsign || '');
       setAgencyOrDesk(p.agencyOrDesk || '');
       setSavedSuccess(false);
+      setConfirmReset(false);
     }
   }, [open]);
 
   if (!open) return null;
 
+  const parsedBirthYear = parseInt(birthYear, 10);
+  const youngerAge = calculateYoungerPossibleAge(isNaN(parsedBirthYear) ? undefined : parsedBirthYear);
+
   const previewGreeting = getAndreInformalGreeting({
-    preferredName,
-    gender: gender || undefined,
-    heritage: heritage || undefined,
+    firstName,
+    lastName,
+    birthYear: isNaN(parsedBirthYear) ? undefined : parsedBirthYear,
   });
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
     const updated: UserProfile = {
-      preferredName: preferredName.trim(),
-      gender: gender || undefined,
-      heritage: heritage || undefined,
+      firstName: firstName.trim(),
+      lastName: lastName.trim(),
+      birthYear: isNaN(parsedBirthYear) ? undefined : parsedBirthYear,
       roleOrCallsign: roleOrCallsign.trim() || undefined,
       agencyOrDesk: agencyOrDesk.trim() || undefined,
       registeredAt: profile.registeredAt || new Date().toISOString(),
@@ -99,32 +104,35 @@ export const UserProfileModal: React.FC<Props> = ({ open, onClose, onResetToClea
           appName: 'SCAVENGER',
           packageName: 'com.scavenger.intelligence',
           versionCode: 103,
-          versionName: '10.2.1',
+          versionName: '11.5.0',
         }),
       });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw new Error(j?.error || 'This feature needs a server and is not available right now.');
+      }
       const data = await res.json();
       if (data.downloadPath) {
         setApkDownloadUrl(data.downloadPath);
         const a = document.createElement('a');
         a.href = data.downloadPath;
-        a.download = data.fileName || 'scavenger-v10.2.1-signed.apk';
+        a.download = data.fileName || 'SCAVENGER-Android-Build-Kit.zip';
         document.body.appendChild(a);
         a.click();
         document.body.removeChild(a);
       } else {
-        throw new Error('APK compilation did not return a valid download link.');
+        throw new Error('Build kit packaging did not return a download link.');
       }
     } catch (err: any) {
-      setApkError(err?.message || 'Could not compile direct APK.');
+      setApkError(err?.message || 'This feature needs a server and is not available right now.');
     } finally {
       setIsCompilingApk(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
-      <div className="bg-white dark:bg-[#1E222D] border border-slate-200 dark:border-[#2A2E39] rounded-2xl shadow-2xl max-w-lg w-full p-6 space-y-6 max-h-[92vh] overflow-y-auto">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 sm:p-4 bg-black/60 backdrop-blur-xs animate-in fade-in">
+      <div className="bg-white dark:bg-[#1E222D] border border-slate-200 dark:border-[#2A2E39] rounded-2xl shadow-2xl max-w-lg w-full p-4 sm:p-6 space-y-4 sm:space-y-6 max-h-[90dvh] overflow-y-auto">
         {/* Modal Header */}
         <div className="flex items-center justify-between border-b border-slate-200 dark:border-[#2A2E39] pb-3">
           <div className="flex items-center gap-2.5">
@@ -133,10 +141,10 @@ export const UserProfileModal: React.FC<Props> = ({ open, onClose, onResetToClea
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                User Profile &amp; Callsign Registration
+                User Profile &amp; Registration
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Register your preferred name and share an untainted, installable app
+                Register your name and birth year for child protection safeguards
               </p>
             </div>
           </div>
@@ -152,60 +160,63 @@ export const UserProfileModal: React.FC<Props> = ({ open, onClose, onResetToClea
         {savedSuccess && (
           <div className="p-3 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 rounded-xl text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
             <Check className="w-4 h-4 text-emerald-600 shrink-0" />
-            <span>Profile saved! Welcome, <strong>{preferredName || 'Investigator'}</strong>.</span>
+            <span>Profile saved! Welcome, <strong>{firstName || 'Investigator'}</strong>.</span>
           </div>
         )}
 
-        {/* Form: Register Name */}
+        {/* Form: Registration */}
         <form onSubmit={handleSave} className="space-y-4">
-          <div>
-            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-              Your Name or Preferred Callsign *
-            </label>
-            <input
-              type="text"
-              required
-              value={preferredName}
-              onChange={(e) => setPreferredName(e.target.value)}
-              placeholder="e.g., Lizo Siyabonga or Investigator Echo"
-              className="w-full px-3.5 py-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#131722] text-slate-900 dark:text-white focus:outline-none focus:border-[#2962FF]"
-            />
-          </div>
-
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Gender (for Andre&apos;s greeting)
+                First Name *
               </label>
-              <select
-                value={gender}
-                onChange={(e) => setGender(e.target.value as UserGender | '')}
+              <input
+                type="text"
+                required
+                value={firstName}
+                onChange={(e) => setFirstName(e.target.value)}
+                placeholder="e.g., Alex"
                 className="w-full px-3.5 py-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#131722] text-slate-900 dark:text-white focus:outline-none focus:border-[#2962FF]"
-              >
-                <option value="">Prefer not to say</option>
-                <option value="male">Male</option>
-                <option value="female">Female</option>
-                <option value="other">Other</option>
-              </select>
+              />
             </div>
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
-                Background / Culture (Optional)
+                Last Name *
               </label>
-              <select
-                value={heritage}
-                onChange={(e) => setHeritage(e.target.value as UserHeritage | '')}
+              <input
+                type="text"
+                required
+                value={lastName}
+                onChange={(e) => setLastName(e.target.value)}
+                placeholder="e.g., Nkosi"
                 className="w-full px-3.5 py-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#131722] text-slate-900 dark:text-white focus:outline-none focus:border-[#2962FF]"
-              >
-                <option value="">Prefer not to say</option>
-                <option value="xhosa">Xhosa</option>
-                <option value="coloured">Coloured</option>
-                <option value="white">White</option>
-                <option value="zulu">Zulu</option>
-                <option value="sotho">Sotho</option>
-                <option value="other">Other</option>
-              </select>
+              />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+              Birth Year (e.g. 2012 or 1995) *
+            </label>
+            <input
+              type="number"
+              required
+              min={1900}
+              max={new Date().getFullYear()}
+              value={birthYear}
+              onChange={(e) => setBirthYear(e.target.value)}
+              placeholder="YYYY"
+              className="w-full px-3.5 py-2.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#131722] text-slate-900 dark:text-white focus:outline-none focus:border-[#2962FF]"
+            />
+            {youngerAge !== null && (
+              <div className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                <span>Approximate age (younger possible age for safety): <strong>{youngerAge} years old</strong></span>
+                {youngerAge < 18 && (
+                  <span className="text-amber-600 dark:text-amber-400 font-medium">Child protection safeguards active</span>
+                )}
+              </div>
+            )}
           </div>
 
           <div className="p-2.5 rounded-lg bg-blue-50/70 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-900/50 text-xs text-blue-900 dark:text-blue-200">
@@ -268,15 +279,15 @@ export const UserProfileModal: React.FC<Props> = ({ open, onClose, onResetToClea
           </p>
 
           <div className="space-y-2 pt-1">
-            {/* Option 1: Direct APK download */}
+            {/* Option 1: Real Android Capacitor Build Kit */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 p-3 bg-white dark:bg-[#131722] border border-blue-200 dark:border-blue-800 rounded-lg">
               <div>
                 <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                   <Smartphone className="w-4 h-4 text-emerald-600" />
-                  Pre-Signed Android APK
+                  Android Build Kit (.zip for Capacitor + Gradle)
                 </div>
-                <div className="text-[11px] text-amber-700 dark:text-amber-400">
-                  Note: Use the <strong>Direct Web App Link</strong> below (Add to Home Screen) for instant 1-tap phone install. The packaged .apk download is a web-wrapper template, not a Gradle-compiled Android binary.
+                <div className="text-[11px] text-slate-600 dark:text-slate-400">
+                  Real Android APKs must be compiled with Android SDK/Gradle &amp; your private keystore. Download this kit with the real workflow config, or use the Direct Web App Link below for instant 1-tap install.
                 </div>
               </div>
               <button
@@ -286,7 +297,7 @@ export const UserProfileModal: React.FC<Props> = ({ open, onClose, onResetToClea
                 className="px-3 py-2 text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg transition-colors whitespace-nowrap flex items-center justify-center gap-1.5 shrink-0 disabled:opacity-50"
               >
                 <Download className="w-3.5 h-3.5" />
-                {isCompilingApk ? 'Packaging...' : 'Download Bundle'}
+                {isCompilingApk ? 'Packaging...' : 'Download Build Kit'}
               </button>
             </div>
             {apkError && <div className="text-xs text-red-600 dark:text-red-400">{apkError}</div>}
@@ -337,21 +348,43 @@ export const UserProfileModal: React.FC<Props> = ({ open, onClose, onResetToClea
 
         {/* Optional Clean Slate Reset */}
         {onResetToCleanSlate && (
-          <div className="pt-2 border-t border-slate-200 dark:border-[#2A2E39] flex items-center justify-between gap-2 text-xs">
-            <span className="text-slate-500">Want to clear your own local workspace?</span>
-            <button
-              type="button"
-              onClick={() => {
-                if (confirm('Reset active workspace to Clean Slate? (Saved archives remain safe)')) {
-                  onResetToCleanSlate();
-                  onClose();
-                }
-              }}
-              className="text-rose-600 hover:text-rose-700 dark:text-rose-400 font-semibold flex items-center gap-1"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Reset to Clean Slate
-            </button>
+          <div className="pt-2 border-t border-slate-200 dark:border-[#2A2E39] flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="text-slate-500">
+              {confirmReset
+                ? 'Clear active desk? Saved archives remain completely safe.'
+                : 'Want to clear your own local workspace?'}
+            </span>
+            {confirmReset ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onResetToCleanSlate();
+                    setConfirmReset(false);
+                    onClose();
+                  }}
+                  className="px-2.5 py-1 rounded bg-rose-600 text-white font-semibold hover:bg-rose-700"
+                >
+                  Confirm Reset
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(false)}
+                  className="px-2.5 py-1 rounded border border-slate-300 dark:border-slate-700 text-slate-600 dark:text-slate-300"
+                >
+                  Cancel
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setConfirmReset(true)}
+                className="text-rose-600 hover:text-rose-700 dark:text-rose-400 font-semibold flex items-center gap-1"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                Reset to Clean Slate
+              </button>
+            )}
           </div>
         )}
       </div>

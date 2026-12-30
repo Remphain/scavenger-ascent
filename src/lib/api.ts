@@ -31,10 +31,13 @@ import type {
   CritiqueResult,
   GlobalInterestMap,
   IntelligenceExchangeMessage,
+  InterviewClue,
   InvestigationCase,
+  InvestigationPreparationPackage,
   InvestigationStatus,
   OrchestrationSession,
   OrchestrationSubQuestion,
+  ProposedRecordItem,
   SourceDoc,
   SqueezeTrace,
   StructuredReport,
@@ -80,6 +83,7 @@ import {
   standaloneDeleteTask,
   standaloneExecuteSimulatedTrade,
   standaloneExtractDocument,
+  standaloneExtractInterviewClues,
   standaloneFetchAdreState,
   standaloneFetchAiRouterStatus,
   standaloneFetchAscentState,
@@ -98,6 +102,7 @@ import {
   standaloneManageLocation,
   standaloneMapGlobalInterests,
   standaloneOrchestratePreliminary,
+  standalonePrepareInvestigation,
   standaloneRecoverCaseBackup,
   standaloneRefreshEnvironmental,
   standaloneRefreshGlobal,
@@ -126,53 +131,65 @@ import {
   withBackendOrStandalone,
 } from './standaloneRuntime.ts';
 import { computePubKey, uid } from './scav.ts';
+import { OFFLINE_SERVER_MESSAGE } from './version.ts';
 
 export type { AdreWorkspaceClientState };
 export { getRuntimeMode, isSingleFileBuild, probeRuntimeMode, shouldUseStandaloneRuntime, subscribeRuntimeMode };
 
 async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(url, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-    signal,
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal,
+    });
+  } catch (err: any) {
+    if (err?.name === 'AbortError') throw err;
+    throw new Error(OFFLINE_SERVER_MESSAGE);
+  }
   const ct = res.headers.get('content-type') || '';
   if (!ct.includes('application/json')) {
-    throw new Error(`Unexpected response from ${url} (HTTP ${res.status})`);
+    throw new Error(OFFLINE_SERVER_MESSAGE);
   }
   let data: any;
   try {
     data = await res.json();
   } catch {
     if (!res.ok) {
-      throw new Error(`Request failed (${res.status})`);
+      throw new Error(OFFLINE_SERVER_MESSAGE);
     }
     throw new Error(`Malformed or incomplete JSON response from ${url}`);
   }
   if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
+    throw new Error(data?.error || (res.status >= 500 || res.status === 404 ? OFFLINE_SERVER_MESSAGE : `Request failed (${res.status})`));
   }
   return data as T;
 }
 
 async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+  let res: Response;
+  try {
+    res = await fetch(url);
+  } catch {
+    throw new Error(OFFLINE_SERVER_MESSAGE);
+  }
   const ct = res.headers.get('content-type') || '';
   if (!ct.includes('application/json')) {
-    throw new Error(`Unexpected response from ${url} (HTTP ${res.status})`);
+    throw new Error(OFFLINE_SERVER_MESSAGE);
   }
   let data: any;
   try {
     data = await res.json();
   } catch {
     if (!res.ok) {
-      throw new Error(`Request failed (${res.status})`);
+      throw new Error(OFFLINE_SERVER_MESSAGE);
     }
     throw new Error(`Malformed or incomplete JSON response from ${url}`);
   }
   if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
+    throw new Error(data?.error || (res.status >= 500 || res.status === 404 ? OFFLINE_SERVER_MESSAGE : `Request failed (${res.status})`));
   }
   return data as T;
 }
@@ -328,6 +345,47 @@ export async function ingestUrlApi(params: {
   );
 }
 
+export async function archiveSnapshotApi(url: string): Promise<{
+  ok: boolean;
+  url: string;
+  archivedSnapshotUrl: string;
+  archivedAt: string;
+  verifiedAvailable: boolean;
+}> {
+  const cleanUrl = String(url || '').trim();
+  return withBackendOrStandalone(
+    () => postJson('/api/ingest/snapshot', { url: cleanUrl }),
+    async () => {
+      try {
+        const res = await fetch(
+          `https://archive.org/wayback/available?url=${encodeURIComponent(cleanUrl)}`,
+          { signal: AbortSignal.timeout(4500) }
+        );
+        const j: any = res.ok ? await res.json() : null;
+        const closest = j?.archived_snapshots?.closest;
+        if (closest?.available && typeof closest?.url === 'string') {
+          return {
+            ok: true,
+            url: cleanUrl,
+            archivedSnapshotUrl: closest.url.replace(/^http:\/\//i, 'https://'),
+            archivedAt: new Date().toISOString(),
+            verifiedAvailable: true,
+          };
+        }
+      } catch {
+        // Offline / blocked fallback
+      }
+      return {
+        ok: true,
+        url: cleanUrl,
+        archivedSnapshotUrl: `https://web.archive.org/save/${cleanUrl}`,
+        archivedAt: new Date().toISOString(),
+        verifiedAvailable: false,
+      };
+    }
+  );
+}
+
 export interface ExtractResponse {
   entities: Array<{
     name: string;
@@ -396,6 +454,45 @@ export async function critiqueReportApi(
   return withBackendOrStandalone(
     () => postJson<{ critique: CritiqueResult }>('/api/report/critique', { investigation }),
     () => standaloneCritiqueReport(investigation)
+  );
+}
+
+export interface PrepareInvestigationResponse {
+  proposedRecords: ProposedRecordItem[];
+  preparation: InvestigationPreparationPackage;
+  docs: SourceDoc[];
+  ingestionErrors: string[];
+}
+
+export async function prepareInvestigationApi(params: {
+  question: string;
+  scope?: string;
+  investigation: InvestigationCase;
+  runIngestion?: boolean;
+  adapters?: string[];
+}): Promise<PrepareInvestigationResponse> {
+  return withBackendOrStandalone(
+    () => postJson<PrepareInvestigationResponse>('/api/investigate/prepare', params),
+    () => standalonePrepareInvestigation(params)
+  );
+}
+
+export interface ExtractInterviewCluesResponse {
+  clues: InterviewClue[];
+  aiProviderUsed?: string;
+  limitationNote?: string;
+}
+
+export async function extractInterviewCluesApi(params: {
+  text: string;
+  sourceTitle: string;
+  sourceUrl?: string;
+  speaker?: string;
+  date?: string;
+}): Promise<ExtractInterviewCluesResponse> {
+  return withBackendOrStandalone(
+    () => postJson<ExtractInterviewCluesResponse>('/api/investigate/interview-clues', params),
+    () => standaloneExtractInterviewClues(params)
   );
 }
 
@@ -1373,7 +1470,7 @@ export async function runAscentTaskApi(
 
 export async function runAscentRoutineApi(
   type: string,
-  body?: { activeCase?: InvestigationCase | null; region?: string; symbol?: string }
+  body?: { activeCase?: InvestigationCase | null; region?: string; symbol?: string; saHubId?: string }
 ): Promise<{ result: any; state: AscentEcosystemState }> {
   return withBackendOrStandalone(
     () => postJson(`/api/ascent/routines/${encodeURIComponent(type)}/run`, body || {}),
@@ -1976,21 +2073,26 @@ export async function generateMediaAssetApi(payload: {
   | { ok: true; asset: MediaAsset; attachment: ChatImageAttachment }
   | { ok: false; error: string; availabilityDetail: string; adapters: ImageProviderAdapterStatus[] }
 > {
-  const res = await fetch('/api/media/generate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
+  let res: Response;
+  try {
+    res = await fetch('/api/media/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new Error(OFFLINE_SERVER_MESSAGE);
+  }
   const ct = res.headers.get('content-type') || '';
   if (!ct.includes('application/json')) {
-    throw new Error(`Unexpected response from /api/media/generate (HTTP ${res.status})`);
+    throw new Error(OFFLINE_SERVER_MESSAGE);
   }
   const data = await res.json().catch(() => ({}));
   if (res.status === 422 && data && typeof data.ok === 'boolean') {
     return data;
   }
   if (!res.ok) {
-    throw new Error(data?.error || `Image generation failed (${res.status})`);
+    throw new Error(data?.error || (res.status >= 500 || res.status === 404 ? OFFLINE_SERVER_MESSAGE : `Image generation failed (${res.status})`));
   }
   return data;
 }
@@ -2018,6 +2120,123 @@ export async function updateMediaAssetApi(
     throw new Error(data?.error || `Failed to update media asset (${res.status})`);
   }
   return data;
+}
+
+export interface CapsAdaptiveCoachRequest {
+  gradeLabel: string;
+  subjectTitle: string;
+  teachingLanguageId?: string;
+  teachingLanguageName?: string;
+  term: number;
+  weekInTerm: number;
+  atpTopic: string;
+  capsStrand: string;
+  masteryPct: number;
+  dbeLevelLabel: string;
+  recommendedTier: 'scaffolded' | 'standard' | 'extension';
+  knowledgeGaps: Array<{ skillTag: string; occurrences: number; latestScorePct: number }>;
+  recentQuizScores: Array<{ weekKey: string; scorePct: number; topic: string }>;
+  learnerQuestion?: string;
+}
+
+export interface CapsAdaptiveCoachResult {
+  diagnosisSummary: string;
+  adjustedDifficultyTier: 'scaffolded' | 'standard' | 'extension';
+  targetedExplanation: string;
+  tailoredActivity: {
+    title: string;
+    prompt: string;
+    hints: string[];
+    checkCriteria: string;
+  };
+  nextRecommendedFocus: {
+    term: number;
+    week: number;
+    reason: string;
+  };
+  classroomSyncTip: string;
+}
+
+export async function requestCapsAdaptiveCoachApi(
+  payload: CapsAdaptiveCoachRequest
+): Promise<{ ok: true; coaching: CapsAdaptiveCoachResult; model: string }> {
+  if (shouldUseStandaloneRuntime()) {
+    throw new Error(
+      'Live Gemini AI adaptive coaching requires the Node server with GEMINI_API_KEY configured. On-device per-subject gap detection and tier adjustments remain active offline.'
+    );
+  }
+  return postJson('/api/caps/adaptive-coach', payload);
+}
+
+export interface CapsMultilingualSupplementRequest {
+  gradeLabel: string;
+  subjectTitle: string;
+  term: number;
+  weekInTerm: number;
+  atpTopic: string;
+  capsStrand: string;
+  teachingLanguageId: string;
+  teachingLanguageName: string;
+  nativeName: string;
+  languageFamily: string;
+  orthographySystem: string;
+  focusMode: 'bilingual_explanation' | 'reading_comprehension' | 'writing_exercise' | 'vocabulary_drill';
+  difficultyTier: 'scaffolded' | 'standard' | 'extension';
+  existingGlossaryTerms: Array<{ englishTerm: string; targetTerm: string }>;
+  learnerQuestion?: string;
+}
+
+export interface CapsMultilingualSupplementResult {
+  titleTarget: string;
+  titleEnglish: string;
+  explanationTarget: string;
+  explanationEnglish: string;
+  keyTerminology: Array<{
+    englishTerm: string;
+    targetTerm: string;
+    meaningNote: string;
+    preservedOriginalTerm: string;
+    confidence: 'high' | 'moderate' | 'uncertain';
+  }>;
+  workedExample: {
+    promptTarget: string;
+    promptEnglish: string;
+    stepsTarget: string[];
+    answer: string;
+  };
+  exercise: {
+    title: string;
+    instructionsTarget: string;
+    instructionsEnglish: string;
+    hints: string[];
+    markingCriteria: string;
+  };
+  quickCheckQuiz: Array<{
+    questionTarget: string;
+    questionEnglish: string;
+    options: string[];
+    correctIndex: number;
+    explanation: string;
+  }>;
+  translationQualityCheck: {
+    overallConfidence: 'high' | 'moderate' | 'uncertain';
+    terminologyPreserved: boolean;
+    backTranslationCheck: string;
+    orthographyAndGrammarNotes: string;
+    uncertainPhrases: string[];
+    verificationNotice: string;
+  };
+}
+
+export async function requestCapsMultilingualSupplementApi(
+  payload: CapsMultilingualSupplementRequest
+): Promise<{ ok: true; supplement: CapsMultilingualSupplementResult; model: string }> {
+  if (shouldUseStandaloneRuntime()) {
+    throw new Error(
+      'On-demand AI multilingual supplements require the Node server with GEMINI_API_KEY configured. All 11 official languages remain usable offline with curated glossaries, reading comprehension, writing exercises, and automatic resource classification.'
+    );
+  }
+  return postJson('/api/caps/multilingual-supplement', payload);
 }
 
 export { buildCrossDomainBriefing };

@@ -6,6 +6,7 @@ interface AndreGuideProps {
   onOpenProfile: () => void;
   onNavigateToPacks: () => void;
   onNavigateToSources: () => void;
+  suppressFloating?: boolean;
 }
 
 const STEP_KEY = 'andre_step';
@@ -46,10 +47,11 @@ export const AndreGuide: React.FC<AndreGuideProps> = ({
   onOpenProfile,
   onNavigateToPacks,
   onNavigateToSources,
+  suppressFloating = false,
 }) => {
   const [profile, setProfile] = useState<UserProfile>(() => loadUserProfile());
   const [step, setStep] = useState<number>(() => parseInt(safeGet(STEP_KEY) || '0', 10) || 0);
-  const [hidden, setHidden] = useState<boolean>(() => safeGet(HIDDEN_KEY) === '1');
+  const [hidden, setHidden] = useState<boolean>(() => safeGet(HIDDEN_KEY) !== '0');
   const [cracking, setCracking] = useState(false);
   const [splitting, setSplitting] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -308,6 +310,8 @@ export const AndreGuide: React.FC<AndreGuideProps> = ({
       </div>
     </>
   );
+
+  if (suppressFloating) return null;
 
   return (
     <>

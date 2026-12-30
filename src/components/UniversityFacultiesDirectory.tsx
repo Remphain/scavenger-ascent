@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   Cpu,
+  FolderPlus,
   GraduationCap,
   HeartPulse,
   Layers,
@@ -39,6 +40,10 @@ import {
   type StudyLevelKey,
 } from '../data/educationAcademy.ts';
 import { AcademyCloneWorkbench } from './AcademyCloneWorkbench.tsx';
+import {
+  getSelectedLibraryCountryCode,
+  saveTextToLibrary,
+} from '../lib/libraryStore.ts';
 
 interface UniversityFacultiesDirectoryProps {
   onSelectDiscipline: (dept: DepartmentDiscipline, autoSeek?: boolean) => void;
@@ -68,6 +73,8 @@ export const UniversityFacultiesDirectory: React.FC<UniversityFacultiesDirectory
   );
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [savedDeptIds, setSavedDeptIds] = useState<Record<string, boolean>>({});
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   // Custom faculty creator form state
   const [customName, setCustomName] = useState('');
@@ -179,11 +186,10 @@ export const UniversityFacultiesDirectory: React.FC<UniversityFacultiesDirectory
   };
 
   const handleDeleteCustom = (deptId: string, name: string) => {
-    if (confirm(`Remove custom faculty department "${name}"?`)) {
-      deleteCustomFaculty(deptId);
-      setRefreshNonce((n) => n + 1);
-      showToast(`Removed custom department "${name}".`);
-    }
+    deleteCustomFaculty(deptId);
+    setConfirmDeleteId(null);
+    setRefreshNonce((n) => n + 1);
+    showToast(`Removed custom department "${name}".`);
   };
 
   const renderIcon = (iconName: string) => {
@@ -453,6 +459,54 @@ export const UniversityFacultiesDirectory: React.FC<UniversityFacultiesDirectory
                               </button>
                               <button
                                 type="button"
+                                onClick={async () => {
+                                  const cc = getSelectedLibraryCountryCode();
+                                  const title = `${dept.name} — University Guide.txt`;
+                                  const lines = [
+                                    `${dept.name} (${fac.name})`,
+                                    `Level: ${deptLevel}`,
+                                    '',
+                                    dept.description || '',
+                                    '',
+                                    dept.keyTopics.length
+                                      ? `Key Topics:\n${dept.keyTopics.map((t) => `- ${t}`).join('\n')}`
+                                      : '',
+                                    '',
+                                    dept.curatedPapers && dept.curatedPapers.length
+                                      ? `Recommended References:\n${dept.curatedPapers
+                                          .map(
+                                            (p) =>
+                                              `- ${p.title}${p.year ? ` (${p.year})` : ''}${
+                                                p.url ? ` — ${p.url}` : ''
+                                              }`
+                                          )
+                                          .join('\n')}`
+                                      : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join('\n');
+                                  const added = await saveTextToLibrary(title, lines, cc);
+                                  setSavedDeptIds((prev) => ({ ...prev, [dept.id]: true }));
+                                  showToast(
+                                    added
+                                      ? `Saved "${dept.name}" to your offline Library.`
+                                      : `"${dept.name}" is already saved in your Library.`
+                                  );
+                                  onRecordAuditNote?.(
+                                    `Saved university department guide to Library: ${dept.name}`
+                                  );
+                                }}
+                                className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium border rounded-md transition-colors whitespace-nowrap ${
+                                  savedDeptIds[dept.id]
+                                    ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300'
+                                    : 'border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-stone-700 dark:text-zinc-200 hover:border-blue-600'
+                                }`}
+                              >
+                                <FolderPlus className="w-3.5 h-3.5" />
+                                <span>{savedDeptIds[dept.id] ? 'Saved' : 'Save to Library'}</span>
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() =>
                                   setOpenInlineDeptId((prev) => (prev === dept.id ? null : dept.id))
                                 }
@@ -465,16 +519,34 @@ export const UniversityFacultiesDirectory: React.FC<UniversityFacultiesDirectory
                                 <GraduationCap className="w-3.5 h-3.5" />
                                 {isInlineOpen ? 'Hide Courses & Exam' : 'Courses, Tests & Exam'}
                               </button>
-                              {dept.isCustom && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteCustom(dept.id, dept.name)}
-                                  className="p-1.5 text-rose-600 hover:text-rose-800 dark:hover:text-rose-400 rounded hover:bg-rose-50 dark:hover:bg-rose-950/30"
-                                  title="Delete custom department"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
+                              {dept.isCustom &&
+                                (confirmDeleteId === dept.id ? (
+                                  <span className="inline-flex items-center gap-1">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteCustom(dept.id, dept.name)}
+                                      className="px-2 py-1 text-[11px] font-semibold bg-rose-600 text-white rounded hover:bg-rose-700"
+                                    >
+                                      Confirm
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setConfirmDeleteId(null)}
+                                      className="px-2 py-1 text-[11px] border border-stone-300 dark:border-zinc-700 rounded text-stone-600 dark:text-zinc-300"
+                                    >
+                                      Cancel
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(dept.id)}
+                                    className="p-1.5 text-rose-600 hover:text-rose-800 dark:hover:text-rose-400 rounded hover:bg-rose-50 dark:hover:bg-rose-950/30"
+                                    title="Delete custom department"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                ))}
                             </div>
                           </div>
 

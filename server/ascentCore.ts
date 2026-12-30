@@ -33,6 +33,7 @@ import {
   discussOrExplainImage,
   generateOrEditImageShared,
 } from './imageService.ts';
+import { SA_LOCAL_HUBS } from '../src/data/saLocalHubs.ts';
 
 const ASCENT_STATE_FILE = path.resolve(process.cwd(), 'data', 'ascent_ecosystem.json');
 const ASCENT_BACKUP_DIR = path.resolve(process.cwd(), 'data', 'ascent_backups');
@@ -1234,7 +1235,8 @@ export function dispatchAscentNotification(
 
 export async function executeMorningBriefingRoutine(
   state: AscentEcosystemState,
-  activeCase?: InvestigationCase | null
+  activeCase?: InvestigationCase | null,
+  saHubId?: string
 ): Promise<{
   summary: string;
   dataFreshness: AscentDataFreshness;
@@ -1245,6 +1247,7 @@ export async function executeMorningBriefingRoutine(
   structuredPayload: AscentAssistantMessage['structuredPayload'];
 }> {
   const now = new Date().toISOString();
+  const saHub = SA_LOCAL_HUBS.find((h) => h.id === saHubId) || SA_LOCAL_HUBS[0];
   const weatherList = Object.values(state.weatherByLocation);
   const weatherSummaries = state.locations.map((loc) => {
     const w = state.weatherByLocation[loc.id];
@@ -1273,6 +1276,10 @@ export async function executeMorningBriefingRoutine(
     findings.push(`Global Weather (${state.locations.length} hubs configured): telemetry awaits polling cycle.`);
   }
 
+  findings.push(
+    `SA Local Hub (${saHub.name} · ${saHub.kind === 'township' ? 'Township' : 'City'}, ${saHub.province}): Thriving — ${saHub.thrivingBusinesses.map((b) => b.sector).slice(0, 2).join(', ')}. Growth — ${saHub.growthOpportunities[0]?.title || 'Local corridor expansion'}.`
+  );
+
   if (barCount > 0 && activeFeed) {
     const lastBar = activeFeed.bars[barCount - 1];
     findings.push(`${state.activeInstrument} (${state.activeTimeframe}): last close ${lastBar.close} via ${activeFeed.provider} (${barCount} bars).`);
@@ -1293,11 +1300,21 @@ export async function executeMorningBriefingRoutine(
   }
 
   const structuredPayload: AscentAssistantMessage['structuredPayload'] = {
-    title: 'ASCENT Morning Intelligence Briefing',
+    title: `ASCENT Morning & SA Local Briefing (${saHub.name})`,
     routine: 'morning_briefing',
     sections: [
       {
-        heading: '1. Global Weather & Hazard Posture',
+        heading: `1. South Africa Local Hub — ${saHub.name} (${saHub.kind === 'township' ? 'Township' : 'City'}, ${saHub.province})`,
+        items: [
+          `Corridor: ${saHub.corridor} (${saHub.municipality}).`,
+          ...saHub.briefingFocus.slice(0, 2),
+          `Thriving sectors: ${saHub.thrivingBusinesses.map((b) => b.sector).join(' · ')}.`,
+          `Growth opportunities: ${saHub.growthOpportunities.map((g) => `${g.title} (${g.entryPath})`).join(' · ')}.`,
+        ],
+        badge: saHub.province,
+      },
+      {
+        heading: '2. Global Weather & Hazard Posture',
         items: [
           ...weatherSummaries,
           ...weatherList.flatMap((w) => w.hazardsDetected.map((h) => `⚠️ ${w.locationLabel}: ${h}`)),
@@ -1305,7 +1322,7 @@ export async function executeMorningBriefingRoutine(
         badge: liveWeatherCount > 0 ? 'Live Telemetry' : 'Cached / Standby',
       },
       {
-        heading: '2. Market Structure & Session Open',
+        heading: '3. Market Structure & Session Open',
         items: [
           barCount > 0
             ? `${state.activeInstrument}: Last close ${activeFeed!.bars[barCount - 1].close} over ${barCount} bars (${state.activeTimeframe}).`
@@ -1316,14 +1333,14 @@ export async function executeMorningBriefingRoutine(
         badge: barCount > 0 ? 'Market Ready' : 'Standby',
       },
       {
-        heading: '3. Overnight Macro & Global Developments',
+        heading: '4. Overnight Macro & Global Developments',
         items: topNews.length
           ? topNews.map((n) => `[${n.sector.toUpperCase()}] ${n.title} (${n.publisher})`)
           : ['No overnight high-severity global advisories logged yet.'],
         badge: `${state.globalIntel.length} Wires`,
       },
       {
-        heading: '4. Active Alerts & Evidentiary Bridge',
+        heading: '5. Active Alerts & Evidentiary Bridge',
         items: [
           `Unacknowledged alerts: ${unackAlerts.length} (${criticalCount} critical).`,
           activeCase
@@ -1334,12 +1351,13 @@ export async function executeMorningBriefingRoutine(
       },
     ],
     metrics: [
+      { label: 'Active SA Hub', value: saHub.name },
       { label: 'Desk Equity', value: `$${deskAccount?.equityUsd.toLocaleString() ?? '100,000'}` },
       { label: 'Critical Alerts', value: criticalCount },
-      { label: 'Active Feeds', value: weatherList.length + (barCount > 0 ? 1 : 0) },
       { label: 'Monitored Locations', value: state.locations.length },
     ],
     sources: [
+      { name: 'SA Cities & Townships Directory', freshness: 'live', detail: `${saHub.name}, ${saHub.province}` },
       { name: 'Open-Meteo Weather', freshness: liveWeatherCount > 0 ? 'live' : 'cached', detail: 'ECMWF/WMO global forecasts' },
       { name: 'Market Feed Engine', freshness: barCount > 0 ? 'live' : 'unavailable', detail: `${state.activeInstrument} proxy` },
       { name: 'Multilateral Wires', freshness: topNews.length ? 'live' : 'cached', detail: 'CISA, GDELT, RSS' },
@@ -1352,7 +1370,7 @@ export async function executeMorningBriefingRoutine(
   };
 
   const firstSummaryHub = weatherList.find((w) => w.current);
-  const summary = `Morning Briefing: ${firstSummaryHub?.current ? `${firstSummaryHub.locationLabel} ${firstSummaryHub.current.temperatureC}°C ${firstSummaryHub.current.conditionLabel}` : `${state.locations.length} weather hubs standby`}, ${state.activeInstrument} ${barCount > 0 ? `close ${activeFeed!.bars[barCount - 1].close}` : 'standby'}, ${unackAlerts.length} alerts (${criticalCount} critical).`;
+  const summary = `Morning Briefing (${saHub.name}, ${saHub.province}): ${firstSummaryHub?.current ? `${firstSummaryHub.locationLabel} ${firstSummaryHub.current.temperatureC}°C ${firstSummaryHub.current.conditionLabel}` : `${state.locations.length} weather hubs standby`}, ${state.activeInstrument} ${barCount > 0 ? `close ${activeFeed!.bars[barCount - 1].close}` : 'standby'}, ${unackAlerts.length} alerts (${criticalCount} critical).`;
   return {
     summary,
     dataFreshness: freshness,

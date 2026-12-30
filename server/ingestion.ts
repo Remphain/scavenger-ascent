@@ -188,6 +188,38 @@ export async function fetchSafeExternalText(
   return { title, text, url: finalUrl };
 }
 
+export async function fetchWaybackSnapshot(
+  rawUrl: string
+): Promise<{ archivedSnapshotUrl?: string; archivedAt?: string }> {
+  const parsed = assertSafeExternalUrl(rawUrl);
+  try {
+    const res = await fetch(
+      `https://archive.org/wayback/available?url=${encodeURIComponent(parsed.toString())}`,
+      {
+        headers: { 'User-Agent': 'SCAV-Ledger-Investigative-Research/1.0' },
+        signal: AbortSignal.timeout(5000),
+      }
+    );
+    if (!res.ok) return {};
+    const json: any = await res.json();
+    const closest = json?.archived_snapshots?.closest;
+    if (closest?.available && typeof closest?.url === 'string' && /^https?:\/\//i.test(closest.url)) {
+      const ts = String(closest.timestamp || '');
+      const iso =
+        ts.length >= 14
+          ? `${ts.slice(0, 4)}-${ts.slice(4, 6)}-${ts.slice(6, 8)}T${ts.slice(8, 10)}:${ts.slice(10, 12)}:${ts.slice(12, 14)}Z`
+          : new Date().toISOString();
+      return {
+        archivedSnapshotUrl: closest.url.replace(/^http:\/\//i, 'https://'),
+        archivedAt: iso,
+      };
+    }
+    return {};
+  } catch {
+    return {};
+  }
+}
+
 function buildSourceDoc(input: {
   id: string;
   title: string;
@@ -199,6 +231,8 @@ function buildSourceDoc(input: {
   root: string;
   provider: string;
   category: SourceCategory;
+  archivedSnapshotUrl?: string;
+  archivedAt?: string;
 }): SourceDoc {
   const now = new Date().toISOString();
   const cleanText = input.text.trim();
@@ -249,7 +283,15 @@ function decodeXmlEntities(s: string): string {
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
+    .replace(/&#0*39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (_, code) => {
+      const n = Number(code);
+      return Number.isFinite(n) ? String.fromCharCode(n) : '';
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+      const n = parseInt(hex, 16);
+      return Number.isFinite(n) ? String.fromCharCode(n) : '';
+    })
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -431,17 +473,18 @@ async function fetchWikipedia(query: string): Promise<SourceDoc[]> {
   const j = await fetchJsonWithTimeout(
     'https://en.wikipedia.org/w/api.php?action=query&generator=search&gsrsearch=' +
       encodeURIComponent(terms) +
-      '&gsrlimit=3&prop=extracts&explaintext=1&exlimit=max&exchars=6000&format=json&origin=*'
+      '&gsrlimit=3&prop=extracts&exintro=1&explaintext=1&exlimit=max&exchars=4000&format=json&origin=*'
   );
   const out: SourceDoc[] = [];
   for (const p of Object.values(j?.query?.pages || {}) as any[]) {
+    const extractText = String(p.extract || '').trim();
     out.push(
       buildSourceDoc({
         id: 'wiki_' + p.pageid,
         title: p.title || 'Wikipedia Article',
         url: 'https://en.wikipedia.org/?curid=' + p.pageid,
-        text: p.extract || '',
-        ret: p.extract ? 'full' : 'headline',
+        text: extractText || `${p.title || 'Wikipedia Article'} (Wikipedia summary unavailable; open source URL to read full page).`,
+        ret: extractText.length > 200 ? 'abstract' : 'headline',
         root: 'wikipedia.org',
         provider: 'Wikipedia',
         category: 'academic',
@@ -491,8 +534,9 @@ async function fetchCrossref(query: string): Promise<SourceDoc[]> {
   );
   const out: SourceDoc[] = [];
   for (const w of j?.message?.items || []) {
-    const title = Array.isArray(w.title) ? w.title[0] : w.title || 'Crossref Record';
-    const abstract = String(w.abstract || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    const rawTitle = Array.isArray(w.title) ? w.title[0] : w.title || 'Crossref Record';
+    const title = decodeXmlEntities(String(rawTitle));
+    const abstract = decodeXmlEntities(String(w.abstract || ''));
     const dateParts = w.published?.['date-parts']?.[0] || [];
     out.push(
       buildSourceDoc({
@@ -644,6 +688,115 @@ async function fetchPrimaryRecords(query: string): Promise<{ docs: SourceDoc[]; 
             ret: 'full',
             root: 'efile.fara.gov',
             provider: 'DOJ FARA Registry',
+            category: 'primary_record',
+          })
+        );
+      }
+    },
+    async () => {
+      const res = await fetch(
+        `https://efts.sec.gov/LATEST/search-index?q=${encodeURIComponent(cleanName)}&from=0&size=5`,
+        {
+          headers: {
+            'User-Agent':
+              process.env.SEC_USER_AGENT || 'SCAVENGER-Research-Tool/1.0 (contact: local-research@example.com)',
+            Accept: 'application/json',
+          },
+          signal: AbortSignal.timeout(7000),
+        }
+      );
+      if (!res.ok) throw new Error(`SEC EDGAR HTTP ${res.status}`);
+      const data: any = await res.json();
+      const hits = Array.isArray(data?.hits?.hits) ? data.hits.hits : [];
+      for (const h of hits.slice(0, 5)) {
+        const s = h?._source || {};
+        const displayName = Array.isArray(s.display_names) ? s.display_names[0] : s.entity_name || 'SEC Filing';
+        const form = s.form || s.file_type || 'Filing';
+        const fileDate = String(s.file_date || '');
+        const adsh = String(h?._id || '').split(':')[0] || sha256Hex(displayName + form).slice(0, 10);
+        const cik = Array.isArray(s.ciks) ? s.ciks[0] : '';
+        const cleanAdsh = adsh.replace(/-/g, '');
+        const filingUrl =
+          cik && cleanAdsh
+            ? `https://www.sec.gov/Archives/edgar/data/${Number(cik)}/${cleanAdsh}`
+            : `https://www.sec.gov/edgar/search/#/q=${encodeURIComponent(cleanName)}`;
+        out.push(
+          buildSourceDoc({
+            id: 'sec_' + cleanAdsh,
+            title: `SEC EDGAR ${form}: ${displayName}`,
+            url: filingUrl,
+            date: fileDate,
+            text: `${displayName} filed Form ${form}${fileDate ? ` on ${fileDate}` : ''} with the U.S. SEC. ${s.file_description || ''}`.trim(),
+            ret: 'abstract',
+            root: 'sec.gov',
+            provider: 'SEC EDGAR',
+            category: 'primary_record',
+          })
+        );
+      }
+    },
+    async () => {
+      const headers: Record<string, string> = {
+        Accept: 'application/json',
+        'User-Agent': 'SCAV-Ledger-Investigative-Research/1.0',
+      };
+      if (process.env.COURTLISTENER_API_KEY) {
+        headers['Authorization'] = `Token ${process.env.COURTLISTENER_API_KEY}`;
+      }
+      const res = await fetch(
+        `https://www.courtlistener.com/api/rest/v4/search/?q=${encodeURIComponent(cleanName)}&type=o&page_size=5`,
+        { headers, signal: AbortSignal.timeout(7000) }
+      );
+      if (!res.ok) throw new Error(`CourtListener HTTP ${res.status}`);
+      const data: any = await res.json();
+      const results = Array.isArray(data?.results) ? data.results : [];
+      for (const r of results.slice(0, 5)) {
+        const rel = String(r.absolute_url || '');
+        const fullUrl = rel.startsWith('http') ? rel : `https://www.courtlistener.com${rel}`;
+        const snippet = String(r.snippet || r.caseName || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+        const caseName = String(r.caseName || r.case_name || 'CourtListener Opinion');
+        out.push(
+          buildSourceDoc({
+            id: 'cl_' + String(r.id || r.cluster_id || sha256Hex(caseName).slice(0, 10)),
+            title: `Court Record: ${caseName}`,
+            url: fullUrl,
+            date: String(r.dateFiled || r.date_filed || ''),
+            text: `${caseName}${r.court ? ` (${r.court})` : ''}: ${snippet}`.trim(),
+            ret: snippet.length > 140 ? 'abstract' : 'snippet',
+            root: 'courtlistener.com',
+            provider: 'CourtListener',
+            category: 'primary_record',
+          })
+        );
+      }
+    },
+    async () => {
+      const tokenParam = process.env.OPENCORPORATES_API_KEY
+        ? `&api_token=${encodeURIComponent(process.env.OPENCORPORATES_API_KEY)}`
+        : '';
+      const res = await fetch(
+        `https://api.opencorporates.com/v0.4/companies/search?q=${encodeURIComponent(cleanName)}&per_page=4${tokenParam}`,
+        {
+          headers: { Accept: 'application/json', 'User-Agent': 'SCAV-Ledger-Investigative-Research/1.0' },
+          signal: AbortSignal.timeout(7000),
+        }
+      );
+      if (!res.ok) throw new Error(`OpenCorporates HTTP ${res.status}`);
+      const data: any = await res.json();
+      const companies = Array.isArray(data?.results?.companies) ? data.results.companies : [];
+      for (const entry of companies.slice(0, 4)) {
+        const c = entry?.company || {};
+        if (!c.name) continue;
+        out.push(
+          buildSourceDoc({
+            id: `oc_${c.jurisdiction_code || 'xx'}_${c.company_number || sha256Hex(c.name).slice(0, 8)}`,
+            title: `Corporate Registry: ${c.name} (${c.jurisdiction_code || 'global'})`,
+            url: String(c.opencorporates_url || `https://opencorporates.com/companies?q=${encodeURIComponent(cleanName)}`),
+            date: String(c.incorporation_date || ''),
+            text: `${c.name} is registered under company number ${c.company_number || 'n/a'} in ${c.jurisdiction_code || 'unknown'} (status: ${c.current_status || 'unspecified'}). ${c.registered_address_in_full || ''}`.trim(),
+            ret: 'abstract',
+            root: 'opencorporates.com',
+            provider: 'OpenCorporates',
             category: 'primary_record',
           })
         );
@@ -876,7 +1029,7 @@ export async function runAutomatedIngestion(
   }
 
   if (adapters.includes('primary_records')) {
-    adaptersRun.push('Federal Register · FEC · Senate LDA · FARA');
+    adaptersRun.push('Federal Register · FEC · LDA · FARA · SEC EDGAR · CourtListener · OpenCorporates');
     tasks.push(
       fetchPrimaryRecords(query)
         .then((res) => {

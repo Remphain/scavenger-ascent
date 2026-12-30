@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { recordDistributionScanApi } from '../lib/api.ts';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -149,82 +149,154 @@ export function useOnlineStatus() {
     }
     return true;
   });
+  const [isChecking, setIsChecking] = useState(false);
+
+  const checkReachabilityRef = useRef<(() => Promise<void>) | null>(null);
 
   useEffect(() => {
     let mounted = true;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let inFlight = false;
 
-    const checkReachability = async () => {
-      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-        if (mounted) setIsOnline(false);
-        return;
-      }
+    const scheduleNext = (online: boolean) => {
+      if (!mounted) return;
+      if (retryTimer) clearTimeout(retryTimer);
+      // Poll faster while offline so switching Wi-Fi ON recovers in seconds, not 20+ seconds
+      retryTimer = setTimeout(() => {
+        void checkReachability();
+      }, online ? 25000 : 4000);
+    };
 
-      // Check server health endpoint with timestamp to bypass all caches
+    const probeWithTimeout = async (url: string, init: RequestInit, timeoutMs = 4500) => {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = setTimeout(() => controller?.abort(), timeoutMs);
       try {
-        const controller = typeof AbortController === 'function' ? new AbortController() : null;
-        const timer = setTimeout(() => controller?.abort(), 3000);
-        const res = await fetch(`/api/health?_t=${Date.now()}`, {
-          method: 'HEAD',
+        const res = await fetch(url, {
+          ...init,
           cache: 'no-store',
           signal: controller?.signal,
-        }).catch(() => null);
+        });
+        return res;
+      } catch {
+        return null;
+      } finally {
         clearTimeout(timer);
-        if (res && res.ok) {
-          if (mounted) setIsOnline(true);
-          return;
-        }
-      } catch {
-        // ignore
-      }
-
-      // In standalone/static single-file mode without Express backend, probe public DNS over HTTPS
-      try {
-        const controller2 = typeof AbortController === 'function' ? new AbortController() : null;
-        const timer2 = setTimeout(() => controller2?.abort(), 3000);
-        const res2 = await fetch('https://cloudflare-dns.com/dns-query?name=cloudflare.com&type=A', {
-          method: 'GET',
-          headers: { accept: 'application/dns-json' },
-          cache: 'no-store',
-          signal: controller2?.signal,
-        }).catch(() => null);
-        clearTimeout(timer2);
-        if (res2 && res2.ok) {
-          if (mounted) setIsOnline(true);
-          return;
-        }
-      } catch {
-        // ignore
-      }
-
-      // If network requests failed and navigator says offline or requests failed completely
-      if (mounted) {
-        setIsOnline(false);
       }
     };
 
+    const checkReachability = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      if (mounted) setIsChecking(true);
+
+      let online = false;
+      try {
+        if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+          online = false;
+          return;
+        }
+
+        // 1. Primary: same-origin GET /api/health (more reliable than HEAD behind mobile proxies/CDNs)
+        const healthRes = await probeWithTimeout(`/api/health?_t=${Date.now()}`, {
+          method: 'GET',
+          headers: { accept: 'application/json' },
+        });
+        if (healthRes && healthRes.ok) {
+          online = true;
+          return;
+        }
+
+        // 2. Fallback: Cloudflare DNS-over-HTTPS (works in standalone HTML without backend)
+        const dnsRes = await probeWithTimeout(
+          'https://cloudflare-dns.com/dns-query?name=cloudflare.com&type=A',
+          { method: 'GET', headers: { accept: 'application/dns-json' } },
+          4000
+        );
+        if (dnsRes && dnsRes.ok) {
+          online = true;
+          return;
+        }
+
+        // 3. Fallback: lightweight no-cors connectivity probe (succeeds on Wi-Fi even if DoH/CORS is blocked)
+        const pingRes = await probeWithTimeout(
+          `https://www.gstatic.com/generate_204?_t=${Date.now()}`,
+          { method: 'GET', mode: 'no-cors' },
+          4000
+        );
+        if (pingRes) {
+          online = true;
+          return;
+        }
+
+        // 4. Same-origin fallback if API route returned non-OK (e.g., standalone HTML served over HTTPS)
+        if (typeof location !== 'undefined' && location.protocol.startsWith('http')) {
+          const selfRes = await probeWithTimeout(
+            `${location.pathname}?_ping=${Date.now()}`,
+            { method: 'HEAD' },
+            3500
+          );
+          if (selfRes) {
+            online = true;
+            return;
+          }
+        }
+      } finally {
+        inFlight = false;
+        if (mounted) {
+          setIsOnline(online);
+          setIsChecking(false);
+          scheduleNext(online);
+        }
+      }
+    };
+
+    checkReachabilityRef.current = checkReachability;
     void checkReachability();
 
     const onOnline = () => {
-      void checkReachability();
+      // Wait briefly for Wi-Fi DHCP/routing to settle, then probe immediately
+      setTimeout(() => void checkReachability(), 400);
     };
     const onOffline = () => {
-      if (mounted) setIsOnline(false);
+      // Don't instantly trust a transient handoff event (Wi-Fi <-> mobile data); verify right away
+      setTimeout(() => void checkReachability(), 600);
+    };
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        void checkReachability();
+      }
     };
 
     window.addEventListener('online', onOnline);
     window.addEventListener('offline', onOffline);
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
 
-    const interval = setInterval(() => {
-      void checkReachability();
-    }, 20000);
+    // Listen to Android/Chrome Network Information API when switching Wi-Fi <-> Mobile Data
+    const navConn = (navigator as any)?.connection || (navigator as any)?.mozConnection || (navigator as any)?.webkitConnection;
+    const onConnChange = () => {
+      setTimeout(() => void checkReachability(), 400);
+    };
+    if (navConn && typeof navConn.addEventListener === 'function') {
+      navConn.addEventListener('change', onConnChange);
+    }
 
     return () => {
       mounted = false;
+      if (retryTimer) clearTimeout(retryTimer);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('offline', onOffline);
-      clearInterval(interval);
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      if (navConn && typeof navConn.removeEventListener === 'function') {
+        navConn.removeEventListener('change', onConnChange);
+      }
     };
   }, []);
 
-  return isOnline;
+  const recheck = useCallback(() => {
+    void checkReachabilityRef.current?.();
+  }, []);
+
+  return { isOnline, isChecking, recheck };
 }

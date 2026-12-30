@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
-import { Camera, Download, FileText, Loader2, Plus, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
+import { BookOpen, Camera, CheckCircle2, Download, ExternalLink, FileText, Loader2, Plus, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react';
 import type { InvestigationCase } from '../types/investigation.ts';
 import type { StudioHandoffPayload } from './ChatImageAttachmentCard.tsx';
+import { getSelectedLibraryCountryCode, saveTextToLibrary } from '../lib/libraryStore.ts';
+import { isSafeHttpUrl, norm } from '../lib/scav.ts';
 
 interface ReportTabProps {
   activeCase: InvestigationCase;
@@ -14,6 +16,22 @@ interface ReportTabProps {
   onRemoveKillCondition: (idx: number) => void;
   onRemoveReportVisual?: (visualId: string) => void;
   onOpenInPhotoStudio?: (handoff: StudioHandoffPayload) => void;
+  onOpenPanopticReport?: () => void;
+}
+
+function mapLevelToGradeLabel(level: number | undefined, hasConflict = false): string {
+  if (hasConflict) return 'disputed';
+  if ((level ?? 0) >= 5) return 'supported (multiple roots)';
+  return 'unproven (so far)';
+}
+
+function mapVerdictToGradeLabel(label: string | undefined): string {
+  const lower = String(label || '').toLowerCase();
+  if (/disput|contest|conflict|mixed/.test(lower)) return 'disputed';
+  if (/support|confirm|corroborat/.test(lower) && !/un|not/.test(lower)) {
+    return 'supported (multiple roots)';
+  }
+  return 'unproven (so far)';
 }
 
 export const ReportTab: React.FC<ReportTabProps> = ({
@@ -27,10 +45,12 @@ export const ReportTab: React.FC<ReportTabProps> = ({
   onRemoveKillCondition,
   onRemoveReportVisual,
   onOpenInPhotoStudio,
+  onOpenPanopticReport,
 }) => {
   const [notesDraft, setNotesDraft] = useState(activeCase.report);
   const [killDraft, setKillDraft] = useState('');
   const [notesSaved, setNotesSaved] = useState(false);
+  const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
 
   React.useEffect(() => {
     setNotesDraft(activeCase.report);
@@ -41,7 +61,7 @@ export const ReportTab: React.FC<ReportTabProps> = ({
   const critique = activeCase.critique;
   const reportVisuals = Array.isArray(activeCase.reportVisuals) ? activeCase.reportVisuals : [];
 
-  const handleDownloadMarkdown = () => {
+  const buildReportMarkdown = () => {
     let md =
       consolidated?.markdown ||
       report?.markdown ||
@@ -67,6 +87,48 @@ export const ReportTab: React.FC<ReportTabProps> = ({
       md += '\n' + compLines.join('\n');
     }
 
+    if (report?.actorRegister?.length && !md.includes('Actor & Organisation Register')) {
+      md +=
+        '\n\n## Actor & Organisation Register\n' +
+        report.actorRegister
+          .map((a) => `- **${a.name}** (${a.type}) — ${a.rolesAndInterests} (${a.sourceCount} doc(s))`)
+          .join('\n');
+    }
+    if (report?.chronologySummary?.length && !md.includes('## Chronology')) {
+      md +=
+        '\n\n## Chronology\n' +
+        report.chronologySummary
+          .map((ev) => `- **${ev.date}**: ${ev.title} (${ev.source}${ev.url ? ` — ${ev.url}` : ''})`)
+          .join('\n');
+    }
+    if (report?.relationshipMapSummary?.length && !md.includes('Relationship Map Summary')) {
+      md +=
+        '\n\n## Relationship Map Summary\n' +
+        report.relationshipMapSummary
+          .map(
+            (r) =>
+              `- ${r.from} — \`${r.relation}\` → ${r.to} [${r.status}, Grade ${r.evidenceLevel}/7, ${r.sourceCount} source(s)]`
+          )
+          .join('\n');
+    }
+    if (report?.counterEvidenceSummary?.length && !md.includes('Counter-Evidence')) {
+      md +=
+        '\n\n## Counter-Evidence & Disputed Claims\n' +
+        report.counterEvidenceSummary
+          .map((c) => `- **${c.claim}** [${c.status}]: ${c.counterSummary}`)
+          .join('\n');
+    }
+    if (report?.falsificationTests?.length && !md.includes('Falsification Tests')) {
+      md +=
+        '\n\n## Falsification Tests\n' +
+        report.falsificationTests.map((t) => `- ${t}`).join('\n');
+    }
+    if (report?.researchLimitations?.length && !md.includes('Research Limitations')) {
+      md +=
+        '\n\n## Research Limitations\n' +
+        report.researchLimitations.map((l) => `- ${l}`).join('\n');
+    }
+
     if (reportVisuals.length > 0) {
       const visLines = [
         '',
@@ -78,7 +140,11 @@ export const ReportTab: React.FC<ReportTabProps> = ({
       ];
       md += '\n' + visLines.join('\n');
     }
+    return md;
+  };
 
+  const handleDownloadMarkdown = () => {
+    const md = buildReportMarkdown();
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -87,10 +153,24 @@ export const ReportTab: React.FC<ReportTabProps> = ({
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
 
+  const handleSaveReportToLibrary = async () => {
+    const md = buildReportMarkdown();
+    const cc = getSelectedLibraryCountryCode();
+    const stamp = new Date().toISOString().slice(0, 10);
+    const safeTitle = activeCase.title.replace(/[^a-z0-9 _-]+/gi, '').trim() || 'Investigation';
+    const saved = await saveTextToLibrary(`Report — ${safeTitle} (${stamp}).md`, md, cc);
+    setLibraryNotice(
+      saved
+        ? 'Report saved to your Library (Other folder).'
+        : 'A copy with today’s date is already in your Library.'
+    );
+    setTimeout(() => setLibraryNotice(null), 4500);
+  };
+
   return (
     <div className="space-y-8">
       {/* Report Action Header */}
-      <section className="p-6 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+      <section data-tutor="report-actions" className="print:hidden p-6 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="space-y-1 max-w-2xl">
           <h2 className="text-xl font-semibold text-stone-900 dark:text-zinc-100">
             Impartial Investigative Report & Adversarial Audit
@@ -142,8 +222,23 @@ export const ReportTab: React.FC<ReportTabProps> = ({
             <FileText className="w-3.5 h-3.5" />
             Print / Save PDF
           </button>
+
+          <button
+            type="button"
+            onClick={() => void handleSaveReportToLibrary()}
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-stone-300 dark:border-zinc-700 rounded-md hover:bg-stone-50 dark:hover:bg-zinc-800 whitespace-nowrap"
+          >
+            <BookOpen className="w-3.5 h-3.5" />
+            Save to Library
+          </button>
         </div>
       </section>
+      {libraryNotice && (
+        <div className="print:hidden p-3 rounded-lg bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-800 text-xs text-emerald-800 dark:text-emerald-200 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{libraryNotice}</span>
+        </div>
+      )}
 
       {/* Pre-Release Verification Sign-Off Receipt */}
       <section
@@ -247,38 +342,67 @@ export const ReportTab: React.FC<ReportTabProps> = ({
               4. Main Findings ({consolidated.mainFindings.length})
             </h3>
             <div className="divide-y divide-stone-200 dark:divide-zinc-800 border border-stone-200 dark:border-zinc-800 rounded-md">
-              {consolidated.mainFindings.map((mf, idx) => (
-                <div key={idx} className="p-3.5 space-y-1 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-semibold uppercase text-blue-700 dark:text-blue-400">
-                      {mf.originatingSystem} · Grade {mf.evidenceGrade}/7
-                    </span>
-                    <span className="text-stone-500 dark:text-zinc-400">{mf.sourceReliability}</span>
-                  </div>
-                  <p className="text-sm text-stone-800 dark:text-zinc-200">{mf.finding}</p>
-                  {mf.sourceReferences.length > 0 && (
-                    <div className="flex flex-wrap gap-2 pt-1 text-[11px] text-stone-500 dark:text-zinc-400">
-                      {mf.sourceReferences.map((sr, i) =>
-                        sr.url ? (
-                          <a
-                            key={i}
-                            href={sr.url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="underline hover:text-blue-600"
-                          >
-                            {sr.title} ({sr.provider})
-                          </a>
-                        ) : (
-                          <span key={i}>
-                            {sr.title} ({sr.provider})
+              {consolidated.mainFindings.map((mf, idx) => {
+                const resolvedRefs = mf.sourceReferences.map((sr) => {
+                  const matchedDoc = activeCase.docs.find(
+                    (d) =>
+                      (sr.url && d.url === sr.url) ||
+                      norm(d.title) === norm(sr.title) ||
+                      (sr.title && norm(d.title).includes(norm(sr.title).slice(0, 24)))
+                  );
+                  return {
+                    ...sr,
+                    url: isSafeHttpUrl(sr.url) ? sr.url : isSafeHttpUrl(matchedDoc?.url) ? matchedDoc!.url : '',
+                    certaintyLevel: matchedDoc?.toneProfile?.certaintyLevel,
+                  };
+                });
+                const isSpeculative =
+                  mf.evidenceGrade <= 2 ||
+                  resolvedRefs.some((r) => r.certaintyLevel === 'speculative') ||
+                  /\b(speculat|unverified|alleged|may|might|could|possible|unclear|unconfirmed)\b/i.test(
+                    mf.finding
+                  );
+                return (
+                  <div key={idx} className="p-3.5 space-y-1.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold uppercase text-blue-700 dark:text-blue-400">
+                          {mf.originatingSystem} · Grade {mf.evidenceGrade}/7
+                        </span>
+                        {isSpeculative && (
+                          <span className="px-2 py-0.5 rounded border border-amber-400/50 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 font-semibold text-[10px] uppercase tracking-wide">
+                            Speculation / Unverified
                           </span>
-                        )
-                      )}
+                        )}
+                      </div>
+                      <span className="text-stone-500 dark:text-zinc-400">{mf.sourceReliability}</span>
                     </div>
-                  )}
-                </div>
-              ))}
+                    <p className="text-sm text-stone-800 dark:text-zinc-200">{mf.finding}</p>
+                    {resolvedRefs.length > 0 && (
+                      <div className="flex flex-wrap gap-2.5 pt-1 text-[11px] text-stone-500 dark:text-zinc-400">
+                        {resolvedRefs.map((sr, i) =>
+                          isSafeHttpUrl(sr.url) ? (
+                            <a
+                              key={i}
+                              href={sr.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 underline text-blue-700 dark:text-blue-400 hover:opacity-80"
+                            >
+                              {sr.title} ({sr.provider})
+                              <ExternalLink className="w-3 h-3" />
+                            </a>
+                          ) : (
+                            <span key={i}>
+                              {sr.title} ({sr.provider} · no external link)
+                            </span>
+                          )
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </section>
 
@@ -347,23 +471,29 @@ export const ReportTab: React.FC<ReportTabProps> = ({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 text-xs">
             <section className="space-y-2">
               <h3 className="font-semibold uppercase tracking-wider text-stone-500 dark:text-zinc-400">
-                7. Contradictory Findings &amp; Disagreements
+                7. Evidence Against &amp; Contradictory Findings
               </h3>
-              <ul className="space-y-2">
-                {consolidated.contradictoryFindings.map((cf, idx) => (
-                  <li
-                    key={idx}
-                    className="p-2.5 border border-stone-200 dark:border-zinc-800 rounded-md space-y-1"
-                  >
-                    <div className="font-semibold text-stone-900 dark:text-zinc-100">
-                      {cf.topic} ({cf.raisedBy} · {cf.status})
-                    </div>
-                    <div className="text-stone-600 dark:text-zinc-300">
-                      {cf.positions.join(' vs. ')}
-                    </div>
-                  </li>
-                ))}
-              </ul>
+              {consolidated.contradictoryFindings.length === 0 ? (
+                <p className="p-2.5 border border-stone-200 dark:border-zinc-800 rounded-md text-stone-600 dark:text-zinc-400">
+                  Evidence against: none found across retrieved sources.
+                </p>
+              ) : (
+                <ul className="space-y-2">
+                  {consolidated.contradictoryFindings.map((cf, idx) => (
+                    <li
+                      key={idx}
+                      className="p-2.5 border border-stone-200 dark:border-zinc-800 rounded-md space-y-1"
+                    >
+                      <div className="font-semibold text-stone-900 dark:text-zinc-100">
+                        {cf.topic} ({cf.raisedBy} · {cf.status})
+                      </div>
+                      <div className="text-stone-600 dark:text-zinc-300">
+                        {cf.positions.join(' vs. ')}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              )}
             </section>
 
             <section className="space-y-2">
@@ -420,7 +550,7 @@ export const ReportTab: React.FC<ReportTabProps> = ({
         <article className="p-8 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-lg space-y-8">
           <header className="border-b border-stone-200 dark:border-zinc-800 pb-6 space-y-2 max-w-3xl">
             <div className="flex flex-wrap items-center gap-2 text-xs uppercase tracking-widest text-stone-500 dark:text-zinc-400">
-              <span>Provisional Verdict · {report.verdictLabel}</span>
+              <span>Evidence Grade · {mapVerdictToGradeLabel(report.verdictLabel)}</span>
               <span>·</span>
               <span className="font-mono-tabular">
                 Generated {new Date(report.generatedAt).toLocaleDateString()}
@@ -433,6 +563,18 @@ export const ReportTab: React.FC<ReportTabProps> = ({
                       ? 'Hybrid Gemini + NLP'
                       : 'Statistical NLP'}
                   </span>
+                </>
+              )}
+              {onOpenPanopticReport && (
+                <>
+                  <span>·</span>
+                  <button
+                    type="button"
+                    onClick={onOpenPanopticReport}
+                    className="normal-case tracking-normal font-semibold text-blue-700 dark:text-blue-400 hover:underline"
+                  >
+                    Open PANOPTIC Report Builder →
+                  </button>
                 </>
               )}
             </div>
@@ -457,17 +599,62 @@ export const ReportTab: React.FC<ReportTabProps> = ({
                   </p>
                 ) : (
                   <div className="divide-y divide-stone-200 dark:divide-zinc-800">
-                    {report.confirmedFindings.map((item, idx) => (
-                      <div key={idx} className="py-3 space-y-1">
-                        <p className="text-sm text-stone-800 dark:text-zinc-200 leading-relaxed">
-                          {item.finding}
-                        </p>
-                        <div className="text-xs text-stone-500 dark:text-zinc-400">
-                          Evidence Level {item.evidenceLevel}/7 · Sources:{' '}
-                          {item.sources.join(', ') || 'See workspace citations'}
+                    {report.confirmedFindings.map((item, idx) => {
+                      const resolvedSources = item.sources.map((srcLabel) => {
+                        const cleanLbl = norm(srcLabel);
+                        const doc = activeCase.docs.find(
+                          (d) =>
+                            norm(d.title) === cleanLbl ||
+                            (cleanLbl.length >= 6 && norm(`${d.title} ${d.provider}`).includes(cleanLbl.slice(0, 24)))
+                        );
+                        return {
+                          label: srcLabel,
+                          url: isSafeHttpUrl(doc?.url) ? doc!.url : '',
+                        };
+                      });
+                      const looksSpeculative =
+                        (item.evidenceLevel ?? 0) <= 2 ||
+                        /\b(speculat|unverified|alleged|may|might|could|possible|unclear)\b/i.test(
+                          item.finding
+                        );
+                      return (
+                        <div key={idx} className="py-3 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {looksSpeculative && (
+                              <span className="px-2 py-0.5 rounded border border-amber-400/50 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 font-semibold text-[10px] uppercase">
+                                Speculation / Unverified
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-sm text-stone-800 dark:text-zinc-200 leading-relaxed">
+                            {item.finding}
+                          </p>
+                          <div className="text-xs text-stone-500 dark:text-zinc-400 flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span>{mapLevelToGradeLabel(item.evidenceLevel)} · Sources:</span>
+                            {resolvedSources.length === 0 ? (
+                              <span>See workspace citations</span>
+                            ) : (
+                              resolvedSources.map((rs, sIdx) =>
+                                rs.url ? (
+                                  <a
+                                    key={sIdx}
+                                    href={rs.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="inline-flex items-center gap-1 underline text-blue-700 dark:text-blue-400"
+                                  >
+                                    {rs.label}
+                                    <ExternalLink className="w-3 h-3" />
+                                  </a>
+                                ) : (
+                                  <span key={sIdx}>{rs.label}</span>
+                                )
+                              )
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </section>
@@ -570,11 +757,16 @@ export const ReportTab: React.FC<ReportTabProps> = ({
                   <div className="divide-y divide-stone-200 dark:divide-zinc-800">
                     {report.plausibleLeads.map((lead, idx) => (
                       <div key={idx} className="py-3 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2 py-0.5 rounded border border-amber-400/50 bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-300 font-semibold text-[10px] uppercase">
+                            Speculation / Unverified Lead
+                          </span>
+                        </div>
                         <div className="text-sm font-medium text-stone-900 dark:text-zinc-100">
                           {lead.lead}
                         </div>
                         <div className="text-xs text-stone-600 dark:text-zinc-400">
-                          Evidentiary Gap: {lead.gap} · Level {lead.evidenceLevel}/7
+                          Missing document / gap: {lead.gap} · {mapLevelToGradeLabel(lead.evidenceLevel)}
                         </div>
                       </div>
                     ))}
@@ -584,11 +776,11 @@ export const ReportTab: React.FC<ReportTabProps> = ({
 
               <section className="space-y-3">
                 <h3 className="text-lg font-semibold text-stone-900 dark:text-zinc-100">
-                  04. Unsupported or Contradicted Claims
+                  04. Evidence Against / Unsupported or Contradicted Claims
                 </h3>
                 {report.unsupportedOrContradicted.length === 0 ? (
                   <p className="text-sm text-stone-500 dark:text-zinc-400">
-                    None flagged.
+                    Evidence against: none found.
                   </p>
                 ) : (
                   <div className="divide-y divide-stone-200 dark:divide-zinc-800">
@@ -616,7 +808,7 @@ export const ReportTab: React.FC<ReportTabProps> = ({
                 </h4>
                 <ul className="list-disc pl-4 space-y-1.5 text-xs text-stone-700 dark:text-zinc-300">
                   {report.missingDocumentaryEvidence.map((m, idx) => (
-                    <li key={idx}>{m}</li>
+                    <li key={idx} className="break-words">{m}</li>
                   ))}
                 </ul>
               </div>
@@ -627,12 +819,98 @@ export const ReportTab: React.FC<ReportTabProps> = ({
                 </h4>
                 <ol className="list-decimal pl-4 space-y-1.5 text-xs text-stone-700 dark:text-zinc-300">
                   {report.topNextLeads.map((l, idx) => (
-                    <li key={idx}>{l}</li>
+                    <li key={idx} className="break-words">{l}</li>
                   ))}
                 </ol>
               </div>
             </aside>
           </div>
+
+          {/* Complete Structured Dossier Registers */}
+          {(report.actorRegister?.length ||
+            report.chronologySummary?.length ||
+            report.relationshipMapSummary?.length ||
+            report.counterEvidenceSummary?.length ||
+            report.falsificationTests?.length ||
+            report.researchLimitations?.length) && (
+            <div className="pt-6 border-t border-stone-200 dark:border-zinc-800 grid grid-cols-1 md:grid-cols-2 gap-5 text-xs">
+              {Boolean(report.actorRegister?.length) && (
+                <section className="p-4 rounded-lg border border-stone-200 dark:border-zinc-800 bg-stone-50/70 dark:bg-zinc-950/60 space-y-2">
+                  <h4 className="text-xs uppercase tracking-wider font-semibold text-stone-700 dark:text-zinc-200">
+                    Actor &amp; Organisation Register ({report.actorRegister!.length})
+                  </h4>
+                  <ul className="space-y-1.5">
+                    {report.actorRegister!.map((a, idx) => (
+                      <li key={idx} className="text-stone-700 dark:text-zinc-300 break-words">
+                        <strong className="text-stone-900 dark:text-zinc-100">{a.name}</strong> ({a.type}) — {a.rolesAndInterests} ({a.sourceCount} doc(s))
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {Boolean(report.chronologySummary?.length) && (
+                <section className="p-4 rounded-lg border border-stone-200 dark:border-zinc-800 bg-stone-50/70 dark:bg-zinc-950/60 space-y-2">
+                  <h4 className="text-xs uppercase tracking-wider font-semibold text-stone-700 dark:text-zinc-200">
+                    Chronology ({report.chronologySummary!.length})
+                  </h4>
+                  <ul className="space-y-1.5">
+                    {report.chronologySummary!.map((ev, idx) => (
+                      <li key={idx} className="text-stone-700 dark:text-zinc-300 break-words">
+                        <span className="font-mono font-semibold text-blue-700 dark:text-blue-400">{ev.date}:</span> {ev.title} ({ev.source})
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {Boolean(report.relationshipMapSummary?.length) && (
+                <section className="p-4 rounded-lg border border-stone-200 dark:border-zinc-800 bg-stone-50/70 dark:bg-zinc-950/60 space-y-2">
+                  <h4 className="text-xs uppercase tracking-wider font-semibold text-stone-700 dark:text-zinc-200">
+                    Relationship Map Summary ({report.relationshipMapSummary!.length})
+                  </h4>
+                  <ul className="space-y-1.5">
+                    {report.relationshipMapSummary!.map((r, idx) => (
+                      <li key={idx} className="text-stone-700 dark:text-zinc-300 break-words">
+                        {r.from} — <span className="font-mono text-blue-700 dark:text-blue-400">{r.relation}</span> → {r.to} [{r.status}, Grade {r.evidenceLevel}/7, {r.sourceCount} src]
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              {Boolean(report.counterEvidenceSummary?.length || report.falsificationTests?.length) && (
+                <section className="p-4 rounded-lg border border-stone-200 dark:border-zinc-800 bg-stone-50/70 dark:bg-zinc-950/60 space-y-2">
+                  <h4 className="text-xs uppercase tracking-wider font-semibold text-stone-700 dark:text-zinc-200">
+                    Counter-Evidence &amp; Falsification Tests
+                  </h4>
+                  {report.counterEvidenceSummary?.map((c, idx) => (
+                    <div key={idx} className="text-stone-700 dark:text-zinc-300 break-words">
+                      <strong>{c.claim}</strong> [{c.status}]: {c.counterSummary}
+                    </div>
+                  ))}
+                  {report.falsificationTests?.map((t, idx) => (
+                    <div key={`f_${idx}`} className="text-amber-800 dark:text-amber-300 break-words">
+                      Falsification test: {t}
+                    </div>
+                  ))}
+                </section>
+              )}
+
+              {Boolean(report.researchLimitations?.length) && (
+                <section className="md:col-span-2 p-4 rounded-lg border border-amber-200 dark:border-amber-800/60 bg-amber-50/60 dark:bg-amber-950/20 space-y-1.5">
+                  <h4 className="text-xs uppercase tracking-wider font-semibold text-amber-900 dark:text-amber-200">
+                    Research Limitations &amp; Source Accessibility
+                  </h4>
+                  <ul className="list-disc pl-4 space-y-1 text-amber-900 dark:text-amber-200">
+                    {report.researchLimitations!.map((lim, idx) => (
+                      <li key={idx} className="break-words">{lim}</li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+            </div>
+          )}
         </article>
       )}
 

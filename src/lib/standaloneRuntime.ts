@@ -18,6 +18,7 @@ import {
   inferAdaptiveStyle,
 } from './adreRules.ts';
 import { getStrategyDirectionAtBar } from './tradingStrategyEngine.ts';
+import { getSaHubById, loadSelectedSaHubState } from './saGeoMatcher.ts';
 import type {
   AscentAlert,
   AscentAssistantMessage,
@@ -67,6 +68,11 @@ import {
   validatePackOrBundle,
 } from './declarativePacks.ts';
 import {
+  buildDeterministicPreparationPackage,
+  extractDeterministicInterviewClues,
+} from './investigationPrep.ts';
+import {
+  ALLOWED_RELATIONSHIPS,
   classifyOriginClusters,
   computeGrade,
   computePubKey,
@@ -74,7 +80,9 @@ import {
   findIndirectBridges,
   norm,
   uid,
+  validateExtractionCandidate,
 } from './scav.ts';
+import { callUserAiJson } from './userAiClient.ts';
 
 const LS_WORKSPACE = 'scav_standalone_workspace_v1';
 const LS_BACKUPS = 'scav_standalone_backups_v1';
@@ -612,7 +620,108 @@ export async function standaloneIngestUrl(params: {
 }
 
 export async function standaloneExtractDocument(doc: SourceDoc) {
-  const rawEdges = extractDeterministicEdges(doc.text || doc.title || '');
+  const sourceText = (doc.text || doc.title || '').trim();
+  const rejectedReasons: string[] = [];
+
+  // 1. If the user has a verified on-device Gemini/OpenRouter key, call it directly from this device.
+  if (sourceText.length >= 40) {
+    try {
+      const prompt = [
+        'Extract only explicit factual relationships stated verbatim in the source text.',
+        'Return strict JSON only:',
+        `{"entities":[{"name":"","type":"person|organisation|government|company|place|other","aliases":[]}],"edges":[{"from":"","to":"","relation":"${ALLOWED_RELATIONSHIPS.join('|')}","quote":"verbatim sentence at least 50 characters","date":null,"confidence":0.0}]}`,
+        'Rules: Both endpoints must appear verbatim inside the quote. Do not invent facts or infer relationships from co-appearance.',
+        `TITLE: ${doc.title}`,
+        `URL: ${doc.url}`,
+        `TEXT:\n${sourceText.slice(0, 9000)}`,
+      ].join('\n');
+
+      const aiRes = await callUserAiJson(prompt);
+      if (aiRes?.data) {
+        const rawEntities = Array.isArray(aiRes.data.entities) ? aiRes.data.entities : [];
+        const rawEdges = Array.isArray(aiRes.data.edges) ? aiRes.data.edges : [];
+        const entities = rawEntities
+          .filter((e: any) => e && typeof e.name === 'string' && e.name.trim())
+          .map((e: any) => ({
+            name: String(e.name).trim(),
+            type: (['person', 'organisation', 'government', 'company', 'place', 'other'].includes(e.type)
+              ? e.type
+              : 'other') as 'person' | 'organisation' | 'government' | 'company' | 'place' | 'other',
+            aliases: Array.isArray(e.aliases)
+              ? e.aliases.filter((a: any) => typeof a === 'string' && a.trim()).slice(0, 6)
+              : [],
+          }));
+
+        const validEdges: Array<{
+          from: string;
+          to: string;
+          relation: string;
+          quote: string;
+          date: string | null;
+          confidence: number;
+          evidenceLevel: 1 | 2 | 3 | 4 | 5 | 6 | 7;
+        }> = [];
+
+        for (const cand of rawEdges) {
+          const check = validateExtractionCandidate(
+            {
+              from: String(cand?.from || ''),
+              to: String(cand?.to || ''),
+              relation: String(cand?.relation || ''),
+              quote: String(cand?.quote || ''),
+            },
+            sourceText
+          );
+          if (!check.valid) {
+            rejectedReasons.push(
+              `Rejected ${String(cand?.from || '?')} → ${String(cand?.to || '?')}: ${check.reason || 'failed quote check'}`
+            );
+            continue;
+          }
+          validEdges.push({
+            from: String(cand.from).trim(),
+            to: String(cand.to).trim(),
+            relation: String(cand.relation),
+            quote: String(cand.quote).trim(),
+            date: cand?.date ? String(cand.date) : null,
+            confidence: Math.max(0, Math.min(1, Number(cand?.confidence) || 0.7)),
+            evidenceLevel: computeGrade({
+              src: [
+                {
+                  id: doc.id,
+                  doc: doc.id,
+                  title: doc.title,
+                  url: doc.url,
+                  publisher: doc.provider || doc.root || 'Source',
+                  pubKey: doc.pubKey || computePubKey(doc),
+                  ret: doc.ret,
+                  quote: String(cand.quote).trim(),
+                  text: doc.text,
+                  date: doc.date,
+                },
+              ],
+              contra: [],
+              primaryReviewed: false,
+            }) as 1 | 2 | 3 | 4 | 5 | 6 | 7,
+          });
+        }
+
+        return {
+          entities,
+          edges: validEdges,
+          rejectedReasons,
+          toneProfile: doc.toneProfile || computeStandaloneTone(sourceText),
+        };
+      }
+    } catch (err: any) {
+      rejectedReasons.push(
+        `Device AI call failed (${err?.message || 'network error'}); fell back to local rule-based extraction.`
+      );
+    }
+  }
+
+  // 2. Deterministic offline fallback when no verified key is active.
+  const rawEdges = extractDeterministicEdges(sourceText);
   const entityNames = new Set<string>();
   const edges = rawEdges.map((e) => {
     entityNames.add(e.from);
@@ -654,8 +763,8 @@ export async function standaloneExtractDocument(doc: SourceDoc) {
   return {
     entities,
     edges,
-    rejectedReasons: [] as string[],
-    toneProfile: doc.toneProfile || computeStandaloneTone(doc.text || doc.title),
+    rejectedReasons,
+    toneProfile: doc.toneProfile || computeStandaloneTone(sourceText),
   };
 }
 
@@ -807,10 +916,143 @@ export async function standaloneMapGlobalInterests(investigation: InvestigationC
   };
 }
 
+export async function standalonePrepareInvestigation(params: {
+  question: string;
+  scope?: string;
+  investigation: InvestigationCase;
+  runIngestion?: boolean;
+  adapters?: string[];
+}) {
+  const q = String(params.question || '').trim();
+  const inv = params.investigation;
+  let workingCase: InvestigationCase = {
+    ...inv,
+    question: q,
+    scope: params.scope || inv.scope,
+  };
+  let docs: SourceDoc[] = [];
+  let ingestionErrors: string[] = [];
+  const sourceAccessSummary: NonNullable<InvestigationCase['preparation']>['sourceAccessSummary'] = [];
+
+  if (params.runIngestion !== false) {
+    const res = await standaloneRunAutomatedIngestion({
+      query: q,
+      scope: params.scope,
+      adapters: params.adapters || ['wikipedia', 'openalex', 'crossref', 'gdelt'],
+      existingDocKeys: (inv.docs || []).map((d) => d.pubKey || computePubKey(d)),
+    });
+    docs = res.docs;
+    ingestionErrors = res.errors || [];
+    const existingIds = new Set((workingCase.docs || []).map((d) => d.id));
+    workingCase = {
+      ...workingCase,
+      docs: [...(workingCase.docs || []), ...docs.filter((d) => !existingIds.has(d.id))],
+    };
+    sourceAccessSummary.push({
+      adapterOrUrl: 'Standalone Public APIs (Wikipedia / OpenAlex / Crossref / GDELT)',
+      status: docs.length > 0 ? 'fetched' : ingestionErrors.length ? 'inaccessible' : 'no_results',
+      note:
+        docs.length > 0
+          ? `Retrieved ${docs.length} new public document(s) in standalone mode.`
+          : ingestionErrors.join(' | ') || 'No matching records retrieved.',
+    });
+  }
+
+  const prepared = buildDeterministicPreparationPackage(q, workingCase, {
+    sourceAccessSummary: sourceAccessSummary.length ? sourceAccessSummary : undefined,
+    researchLimitations: [
+      'Standalone client mode: AI synthesis proxy offline; preparation generated deterministically from question and retrieved public sources.',
+      ...(ingestionErrors.length ? [`Retrieval notices: ${ingestionErrors.join(' | ')}`] : []),
+    ],
+  });
+
+  return {
+    proposedRecords: prepared.proposedRecords,
+    preparation: prepared.preparation,
+    docs,
+    ingestionErrors,
+  };
+}
+
+export async function standaloneExtractInterviewClues(params: {
+  text: string;
+  sourceTitle: string;
+  sourceUrl?: string;
+  speaker?: string;
+  date?: string;
+}) {
+  const clues = extractDeterministicInterviewClues(params);
+  return {
+    clues,
+    limitationNote: `Standalone client mode extracted ${clues.length} verbatim research lead(s) deterministically from the supplied transcript.`,
+  };
+}
+
 export async function standaloneGenerateReport(investigation: InvestigationCase): Promise<{ report: StructuredReport }> {
   const verified = (investigation.edges || []).filter((e) => e.st === 'approved');
   const leads = (investigation.edges || []).filter((e) => e.st === 'proposed');
   const contested = (investigation.edges || []).filter((e) => e.st === 'contested' || e.st === 'rejected');
+  const entityMap = new Map((investigation.entities || []).map((e) => [e.id, e.name]));
+
+  const actorRegister = (investigation.entities || []).map((e) => {
+    const relCount = (investigation.edges || []).filter((ed) => ed.from === e.id || ed.to === e.id).length;
+    return {
+      name: e.name,
+      type: e.type,
+      rolesAndInterests: relCount > 0 ? `${relCount} documented relationship(s)` : 'Mentioned entity — verify primary roles',
+      sourceCount: e.docs.length,
+    };
+  });
+
+  const chronologySummary = [...(investigation.events || [])]
+    .sort((a, b) => String(a.date || '9999').localeCompare(String(b.date || '9999')))
+    .map((ev) => ({
+      date: ev.date || 'Undated',
+      title: ev.title,
+      source: ev.source || 'Dossier timeline',
+      url: ev.url || undefined,
+    }));
+
+  const relationshipMapSummary = (investigation.edges || []).map((ed) => ({
+    from: entityMap.get(ed.from) || ed.from,
+    relation: ed.rel,
+    to: entityMap.get(ed.to) || ed.to,
+    evidenceLevel: ed.evidenceLevel,
+    status: ed.st,
+    sourceCount: ed.src.length,
+  }));
+
+  const counterEvidenceSummary = [
+    ...(investigation.edges || []).flatMap((ed) =>
+      ed.contra.map((c) => ({
+        claim: `${entityMap.get(ed.from) || ed.from} ${ed.rel} ${entityMap.get(ed.to) || ed.to}`,
+        counterSummary: c.quote || c.note || c.title,
+        status: c.status,
+        sourceUrl: c.url || undefined,
+      }))
+    ),
+    ...((investigation.panoptic?.counterEvidence || []).map((c) => ({
+      claim: c.claimChallenged,
+      counterSummary: c.counterSummary,
+      status: c.status,
+      sourceUrl: c.sourceUrl || undefined,
+    }))),
+  ];
+
+  const falsificationTests = Array.from(
+    new Set([
+      ...(investigation.killConditions || []),
+      ...((investigation.panoptic?.disproof || []).map((d) => `${d.hypothesis}: ${d.falsifyingCondition}`)),
+    ])
+  );
+
+  const researchLimitations = [
+    ...(investigation.preparation?.researchLimitations || []),
+    ...(!(investigation.docs || []).length ? ['No retrieved documents attached yet.'] : []),
+    ...((investigation.edges || []).some((e) => !e.primaryReviewed)
+      ? ['One or more edges lack human Primary Source Reviewed sign-off.']
+      : []),
+  ];
 
   const md = [
     `# SCAVENGER Investigation Report — ${investigation.title}`,
@@ -818,36 +1060,84 @@ export async function standaloneGenerateReport(investigation: InvestigationCase)
     `**Question:** ${investigation.question || 'Not set'}`,
     `**Sources:** ${(investigation.docs || []).length} · **Approved Edges:** ${verified.length} · **Open Leads:** ${leads.length}`,
     '',
+    '## Actor & Organisation Register',
+    ...(actorRegister.length
+      ? actorRegister.map((a) => `- **${a.name}** (${a.type}) — ${a.rolesAndInterests} (${a.sourceCount} source(s))`)
+      : ['- None staged/approved yet.']),
+    '',
     '## Confirmed Findings (Evidence-Gated)',
     ...(verified.length
-      ? verified.map((e) => `- **${e.from}** — \`${e.rel}\` → **${e.to}** (Grade ${e.evidenceLevel}/7, Primary Reviewed: ${e.primaryReviewed ? 'Yes' : 'No'})`)
+      ? verified.map((e) => `- **${entityMap.get(e.from) || e.from}** — \`${e.rel}\` → **${entityMap.get(e.to) || e.to}** (Grade ${e.evidenceLevel}/7, Primary Reviewed: ${e.primaryReviewed ? 'Yes' : 'No'})`)
       : ['- No manually approved relationships yet.']),
+    '',
+    '## Chronology',
+    ...(chronologySummary.length
+      ? chronologySummary.map((ev) => `- **${ev.date}**: ${ev.title} (${ev.source})`)
+      : ['- No timeline milestones recorded yet.']),
     '',
     '## Leads Requiring Human Verification',
     ...(leads.length
-      ? leads.slice(0, 20).map((e) => `- ${e.from} — ${e.rel} → ${e.to} (Grade ${e.evidenceLevel}/7)`)
+      ? leads.slice(0, 20).map((e) => `- ${entityMap.get(e.from) || e.from} — ${e.rel} → ${entityMap.get(e.to) || e.to} (Grade ${e.evidenceLevel}/7)`)
       : ['- None']),
+    '',
+    '## Counter-Evidence & Disputed Claims',
+    ...(counterEvidenceSummary.length
+      ? counterEvidenceSummary.map((c) => `- **${c.claim}** [${c.status}]: ${c.counterSummary}`)
+      : ['- None recorded yet.']),
+    '',
+    '## Falsification Tests',
+    ...(falsificationTests.length ? falsificationTests.map((t) => `- ${t}`) : ['- None defined yet.']),
+    '',
+    '## Research Limitations',
+    ...(researchLimitations.length ? researchLimitations.map((l) => `- ${l}`) : ['- Standard documentary verification in progress.']),
   ].join('\n');
+
+  let executiveSummary = `Standalone report compiled strictly from ${(investigation.docs || []).length} sourced documents and ${(investigation.edges || []).length} candidate relationships without fabricating unverified links.`;
+  let narrativeAndOmissionSynthesis = investigation.corpusAnalysis?.impartialitySummary || 'Run Statistical NLP for cross-cluster omission detail.';
+  let engineMode: StructuredReport['engineMode'] = 'statistical_nlp';
+
+  try {
+    const aiRes = await callUserAiJson(
+      [
+        'You are an impartial investigative editor. Write ONLY from the supplied verified/proposed JSON facts. Never invent facts, motives, or names.',
+        'Return strict JSON only: {"executiveSummary":"2-3 neutral sentences","narrativeAndOmissionSynthesis":"1-2 sentences noting gaps or omissions"}',
+        `QUESTION: ${investigation.question || investigation.title}`,
+        `APPROVED: ${JSON.stringify(verified.slice(0, 20).map((e) => ({ from: entityMap.get(e.from) || e.from, rel: e.rel, to: entityMap.get(e.to) || e.to, grade: e.evidenceLevel, sources: e.src.length })))}`,
+        `PROPOSED: ${JSON.stringify(leads.slice(0, 15).map((e) => ({ from: entityMap.get(e.from) || e.from, rel: e.rel, to: entityMap.get(e.to) || e.to, sources: e.src.length })))}`,
+        `CONTESTED: ${JSON.stringify(contested.slice(0, 10).map((e) => ({ from: entityMap.get(e.from) || e.from, rel: e.rel, to: entityMap.get(e.to) || e.to, st: e.st })))}`,
+        `LIMITATIONS: ${JSON.stringify(researchLimitations.slice(0, 8))}`,
+      ].join('\n')
+    );
+    if (aiRes?.data?.executiveSummary) {
+      executiveSummary = `${String(aiRes.data.executiveSummary).trim()} (Synthesized on-device via ${aiRes.provider}/${aiRes.model}.)`;
+      if (aiRes.data.narrativeAndOmissionSynthesis) {
+        narrativeAndOmissionSynthesis = String(aiRes.data.narrativeAndOmissionSynthesis).trim();
+      }
+      engineMode = 'hybrid_gemini_nlp';
+    }
+  } catch {
+    // Keep deterministic summary on BYOK failure
+  }
 
   return {
     report: {
       generatedAt: new Date().toISOString(),
       verdictLabel: verified.length ? 'Evidence Verified Subset' : 'Preliminary Leads Only (Unverified)',
-      executiveSummary: `Standalone report compiled strictly from ${(investigation.docs || []).length} sourced documents and ${(investigation.edges || []).length} candidate relationships without fabricating unverified links.`,
+      executiveSummary,
       confirmedFindings: verified.map((e) => ({
-        finding: `${e.from} ${e.rel} ${e.to}`,
+        finding: `${entityMap.get(e.from) || e.from} ${e.rel} ${entityMap.get(e.to) || e.to}`,
         sources: e.src.map((s) => s.title || s.url),
         evidenceLevel: e.evidenceLevel,
       })),
-      narrativeAndOmissionSynthesis: investigation.corpusAnalysis?.impartialitySummary || 'Run Statistical NLP for cross-cluster omission detail.',
-      engineMode: 'statistical_nlp',
+      narrativeAndOmissionSynthesis,
+      engineMode,
       plausibleLeads: leads.map((e) => ({
-        lead: `${e.from} ${e.rel} ${e.to}`,
+        lead: `${entityMap.get(e.from) || e.from} ${e.rel} ${entityMap.get(e.to) || e.to}`,
         gap: e.primaryReviewed ? 'Awaiting approval' : 'Requires primary source review',
         evidenceLevel: e.evidenceLevel,
       })),
       unsupportedOrContradicted: contested.map((e) => ({
-        claim: `${e.from} ${e.rel} ${e.to}`,
+        claim: `${entityMap.get(e.from) || e.from} ${e.rel} ${entityMap.get(e.to) || e.to}`,
         disposition: e.st,
       })),
       missingDocumentaryEvidence: [
@@ -855,6 +1145,12 @@ export async function standaloneGenerateReport(investigation: InvestigationCase)
         ...((investigation.killConditions || []).length ? [] : ['Explicit disproof / falsification conditions.']),
       ],
       topNextLeads: (investigation.generatedLeads || []).map((l) => l.question).slice(0, 5),
+      actorRegister,
+      chronologySummary,
+      relationshipMapSummary,
+      counterEvidenceSummary,
+      falsificationTests,
+      researchLimitations: Array.from(new Set(researchLimitations)),
       markdown: md,
     },
   };
@@ -886,10 +1182,41 @@ export async function standaloneCritiqueReport(investigation: InvestigationCase)
       test: 'Specify observable facts that would disprove your working hypothesis.',
     });
   }
+  let summary = `Standalone Red-Team Examiner flagged ${issues.length} methodological checkpoint(s).`;
+  try {
+    const entityMap = new Map((investigation.entities || []).map((e) => [e.id, e.name]));
+    const aiRes = await callUserAiJson(
+      [
+        'You are a skeptical red-team reviewer auditing an investigation for weak evidence, missing counter-evidence, and premature conclusions.',
+        'Return strict JSON only: {"summary":"1 sentence","issues":[{"severity":"high|medium|low","issue":"","test":""}]}',
+        `QUESTION: ${investigation.question || investigation.title}`,
+        `DOC_COUNT: ${(investigation.docs || []).length}`,
+        `EDGES: ${JSON.stringify(edges.slice(0, 20).map((e) => ({ from: entityMap.get(e.from) || e.from, rel: e.rel, to: entityMap.get(e.to) || e.to, st: e.st, sources: (e.src || []).length, contra: (e.contra || []).length, primaryReviewed: e.primaryReviewed })))}`,
+      ].join('\n')
+    );
+    if (aiRes?.data && Array.isArray(aiRes.data.issues)) {
+      for (const item of aiRes.data.issues.slice(0, 6)) {
+        const sev = item?.severity === 'high' || item?.severity === 'low' ? item.severity : 'medium';
+        if (item?.issue) {
+          issues.push({
+            severity: sev,
+            issue: String(item.issue),
+            test: String(item.test || 'Verify directly against primary records.'),
+          });
+        }
+      }
+      if (aiRes.data.summary) {
+        summary = `${String(aiRes.data.summary).trim()} (${aiRes.provider}/${aiRes.model})`;
+      }
+    }
+  } catch {
+    // Keep deterministic checkpoints if BYOK call fails
+  }
+
   return {
     critique: {
       generatedAt: new Date().toISOString(),
-      summary: `Standalone Red-Team Examiner flagged ${issues.length} methodological checkpoint(s).`,
+      summary,
       issues,
     },
   };
@@ -2067,29 +2394,47 @@ export async function standaloneGenerateMultiAgentBrief(topic: string) {
   return { brief, state: st };
 }
 
-export async function standaloneRunRoutine(type: string, body?: { region?: string }) {
+export async function standaloneRunRoutine(type: string, body?: { region?: string; saHubId?: string }) {
   const st = loadAscentStore();
-  const region = body?.region || 'Global (Monitored Cities)';
+  const saHub = getSaHubById(body?.saHubId || loadSelectedSaHubState().hubId);
+  const region = body?.region || `${saHub.name}, ${saHub.province}`;
   const wCount = Object.values(st.weatherByLocation).filter((w) => w.status === 'live').length;
   const eCount = st.environmentalEvents.length;
   const xdCount = (st.crossDomain?.links || []).length;
   const title =
     type === 'morning_briefing'
-      ? `Morning Intelligence Briefing — ${region}`
+      ? `Morning & SA Local Briefing — ${saHub.name} (${saHub.province})`
       : type === 'evening_review'
       ? 'Evening Intelligence Review'
       : type === 'weekly_report'
       ? 'Weekly Intelligence Report'
       : `Intelligence Routine: ${type}`;
+  const sections =
+    type === 'morning_briefing'
+      ? [
+          {
+            heading: `South Africa Local Hub — ${saHub.name} (${saHub.kind === 'township' ? 'Township' : 'City'})`,
+            items: [
+              `Corridor: ${saHub.corridor} (${saHub.municipality}).`,
+              ...saHub.briefingFocus.slice(0, 2),
+              `Thriving businesses: ${saHub.thrivingBusinesses.map((b) => b.sector).join(' · ')}.`,
+              `Growth opportunities: ${saHub.growthOpportunities.map((g) => `${g.title} (${g.entryPath})`).join(' · ')}.`,
+            ],
+            badge: saHub.province,
+          },
+          { heading: 'Weather & Environment', items: [`${wCount} live city forecast(s) cached across ${st.locations.length} monitored locations.`, `${eCount} USGS/NASA EONET environmental event(s).`], badge: wCount ? 'live' : 'cached' },
+          { heading: 'Cross-Domain & Market Posture', items: [`${xdCount} cross-domain candidate overlap(s) tracked.`, `${st.positions.filter((p) => p.status === 'open').length} open paper position(s).`], badge: 'standalone' },
+        ]
+      : [
+          { heading: 'Weather & Environment', items: [`${wCount} live city forecast(s) cached across ${st.locations.length} global cities.`, `${eCount} USGS/NASA EONET environmental event(s).`], badge: wCount ? 'live' : 'cached' },
+          { heading: 'Cross-Domain & Market Posture', items: [`${xdCount} cross-domain candidate overlap(s) tracked.`, `${st.positions.filter((p) => p.status === 'open').length} open paper position(s).`], badge: 'standalone' },
+        ];
   const result = {
     title,
     routine: type,
-    sections: [
-      { heading: 'Weather & Environment', items: [`${wCount} live city forecast(s) cached across ${st.locations.length} global cities.`, `${eCount} USGS/NASA EONET environmental event(s).`], badge: wCount ? 'live' : 'cached' },
-      { heading: 'Cross-Domain & Market Posture', items: [`${xdCount} cross-domain candidate overlap(s) tracked.`, `${st.positions.filter((p) => p.status === 'open').length} open paper position(s).`], badge: 'standalone' },
-    ],
+    sections,
   };
-  pushStandaloneAudit(st, 'routine', `Executed ${type} in standalone runtime.`);
+  pushStandaloneAudit(st, 'routine', `Executed ${type} (${region}) in standalone runtime.`);
   saveAscentStore(st);
   return { result, state: st };
 }
@@ -3040,14 +3385,17 @@ export async function standaloneOrchestratePreliminary(question: string): Promis
     maxDocs: 30,
     startedAt: now,
     updatedAt: now,
-    activeStageLabel: 'Preliminary decomposition ready (Standalone deterministic engine)',
+    activeStageLabel: 'No search/AI key in browser mode · Querying keyless public sources only',
     error: null,
+    missingKeyNotice:
+      'No AI or search key is active in browser/offline mode. SCAVENGER will not produce a smooth story — it only queries free keyless public APIs (Wikipedia, OpenAlex, Crossref, GDELT) if you are online.',
     preliminary: {
-      directSummary: 'Standalone deterministic inquiry decomposition prepared.',
+      directSummary:
+        'No AI or search key is active in browser/offline mode. SCAVENGER will not generate an AI story and will only show sources actually retrieved or uploaded.',
       needsDeeperInvestigation: true,
-      reasoning: 'Decomposed into actor records and chronology/mechanism queries.',
+      reasoning: 'Keyless source lookup and deterministic verification only (no AI narrative generation).',
       complexity: 'moderate',
-      recommendedFocus: 'Verify primary records directly.',
+      recommendedFocus: 'Open retrieved source links directly and verify primary records.',
     },
     subQuestions,
     systemCapabilities: [],
@@ -3063,7 +3411,7 @@ export async function standaloneFetchDistributionManifest() {
     appName: 'SCAVENGER',
     pwaSupported: false,
     config: {
-      releaseVersion: '11.4.0-standalone-react',
+      releaseVersion: '11.5.0',
       releaseChannel: 'standalone-apk' as const,
       releaseNotes: 'Full React Single-File Standalone Bundle with Offline + Direct Public CORS Engines.',
       permanentBaseUrl: typeof window !== 'undefined' && window.location.protocol !== 'file:' ? window.location.origin : '',

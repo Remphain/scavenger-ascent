@@ -1,13 +1,11 @@
 import type React from 'react';
 import {
-  Activity,
   Archive,
-  Bell,
   BookOpen,
   Bot,
   CalendarClock,
   Camera,
-  CloudRain,
+  Clock,
   Cpu,
   FileSearch,
   FileText,
@@ -15,10 +13,8 @@ import {
   FolderOpen,
   Globe,
   GraduationCap,
-  Image,
   Layers,
-  LayoutDashboard,
-  MessageSquare,
+  MapPin,
   Mic,
   QrCode,
   Scale,
@@ -27,11 +23,8 @@ import {
   Shield,
   SlidersHorizontal,
   Smartphone,
-  Sparkles,
   Store,
   TrendingUp,
-  Wallet,
-  Wand2,
   Wifi,
   Wrench,
 } from 'lucide-react';
@@ -39,7 +32,16 @@ import type { AscentSectionKey } from '../types/ascent.ts';
 import type { TabKey } from '../types/investigation.ts';
 
 export type AdreSubTabKey = 'studio' | 'forage' | 'tutor' | 'chat' | 'status';
-export type UpgradeSubTabKey = 'university' | 'school' | 'academy' | 'buu_updater' | 'packs' | 'evolution' | 'diagnosis';
+export type UpgradeSubTabKey =
+  | 'university'
+  | 'school'
+  | 'academy'
+  | 'buu_updater'
+  | 'packs'
+  | 'nervous_system'
+  | 'evolution'
+  | 'diagnosis'
+  | 'memory_loop';
 
 export interface LeftNavDestination {
   id: string;
@@ -49,13 +51,14 @@ export interface LeftNavDestination {
   ascentSection?: AscentSectionKey;
   adreSubTab?: AdreSubTabKey;
   upgradeSubTab?: UpgradeSubTabKey;
+  educationDoor?: 'none' | 'School (Gr 1–12)' | 'University & College' | 'Lifelong Learning';
   icon: React.ComponentType<{ className?: string }>;
   starter?: boolean;
-  badgeType?: 'archive_count' | 'pending_docs';
+  badgeType?: 'archive_count' | 'pending_docs' | 'open_count' | 'education_count';
 }
 
 export interface LeftNavSection {
-  id: string;
+  id: 'investigate' | 'report' | 'education' | 'tools' | 'settings_more';
   label: string;
   icon: React.ComponentType<{ className?: string }>;
   defaultExpanded?: boolean;
@@ -63,18 +66,29 @@ export interface LeftNavSection {
   items: LeftNavDestination[];
 }
 
+/**
+ * Five destinations only (section 5.A). Nothing deleted — secondary rooms live under More.
+ */
 export const LEFT_NAV_SECTIONS: LeftNavSection[] = [
   {
     id: 'investigate',
     label: 'Investigate',
     icon: FileSearch,
     defaultExpanded: true,
-    primaryItemId: 'investigate:sources',
+    primaryItemId: 'investigate:evidence',
     items: [
       {
+        id: 'investigate:clarity_map',
+        label: 'Clarity Map',
+        description: 'Quiet view of what we know, counter-evidence, confidence & unknowns',
+        tab: 'clarity_map',
+        icon: Scale,
+        starter: true,
+      },
+      {
         id: 'investigate:sources',
-        label: 'Sources (FORAGER)',
-        description: 'Autonomous source ingestion & manual records',
+        label: 'Sources',
+        description: 'Add documents, search public records, or paste links',
         tab: 'sources',
         icon: FileSearch,
         starter: true,
@@ -82,131 +96,165 @@ export const LEFT_NAV_SECTIONS: LeftNavSection[] = [
       },
       {
         id: 'investigate:evidence',
-        label: 'Evidence & Graph',
-        description: 'Entities, verbatim quotes & 1-7 grading',
+        label: 'Evidence Line',
+        description: 'Step 0 actors, Claims → Origin → Independence → Timing → Drivers → Grade → Story',
         tab: 'evidence',
         icon: Scale,
         starter: true,
       },
       {
+        id: 'investigate:scav_3d',
+        label: '3D Visualisation Studio',
+        description: 'Interactive 3D networks, globe, chronology, corpus and architecture with PBR materials',
+        tab: 'scav_3d',
+        icon: Globe,
+        starter: true,
+      },
+      {
         id: 'investigate:chronology',
-        label: 'Chronology & Squeeze',
-        description: 'Timeline & causal trace',
+        label: 'Chronology',
+        description: 'Timeline events and Squeeze-Through trace',
         tab: 'chronology',
         icon: CalendarClock,
         starter: true,
       },
       {
         id: 'investigate:narrative',
-        label: 'Narrative & Omission',
-        description: 'Framing clusters & baseline omissions',
+        label: 'Narrative',
+        description: 'Compare framing and spot missing facts across sources',
         tab: 'narrative',
         icon: Layers,
-        starter: false,
+        starter: true,
       },
       {
         id: 'investigate:audit',
-        label: 'Audit & Schema',
-        description: 'Chronological ledger & JSON backup export/import',
+        label: 'Audit',
+        description: 'Readable decision log, schema & JSON backups',
         tab: 'audit',
         icon: Shield,
-        starter: false,
+        starter: true,
       },
       {
         id: 'investigate:archive',
-        label: 'Investigation Archive',
-        description: 'Switch, reopen, or review saved dossiers',
+        label: 'Archive',
+        description: 'Switch, reopen, or inspect saved investigations',
         tab: 'archive',
         icon: Archive,
         starter: true,
         badgeType: 'archive_count',
+      },
+      {
+        id: 'investigate:globe',
+        label: 'Globe',
+        description: 'Shared provenance graph globe with typed arcs & flags',
+        tab: 'globe',
+        icon: Globe,
+        starter: false,
+      },
+      {
+        id: 'investigate:spacetime',
+        label: 'Space-Time',
+        description: 'Events by place and date with scrubber & spread path',
+        tab: 'spacetime',
+        icon: Clock,
+        starter: false,
       },
     ],
   },
   {
     id: 'report',
     label: 'Report',
-    icon: Globe,
-    defaultExpanded: true,
+    icon: FileText,
+    defaultExpanded: false,
     primaryItemId: 'report:overview',
     items: [
       {
         id: 'report:overview',
-        label: 'Unified Overview',
-        description: 'Active dossier desk, orchestrator & watchlist',
+        label: 'Overview',
+        description: 'Active dossier desk, Playbook plan & open counts',
         tab: 'overview',
         icon: BookOpen,
         starter: true,
       },
       {
         id: 'report:report',
-        label: 'Unbiased Report & Critique',
-        description: 'Verified findings, red-team & Markdown export',
+        label: 'Report',
+        description: 'Sourced findings, critique & Markdown export',
         tab: 'report',
         icon: FileText,
-        starter: true,
-      },
-      {
-        id: 'report:globe',
-        label: 'Global Interests (3D Globe)',
-        description: 'Interactive Earth pins & solar time readout',
-        tab: 'globe',
-        icon: Globe,
         starter: true,
       },
     ],
   },
   {
-    id: 'learn',
-    label: 'Learn',
+    id: 'education',
+    label: 'Education',
     icon: GraduationCap,
     defaultExpanded: false,
-    primaryItemId: 'learn:tutor',
+    primaryItemId: 'education:hub',
     items: [
       {
-        id: 'learn:tutor',
-        label: 'Andre Tutor',
-        description: 'Focused craft & writing guidance',
-        tab: 'adre',
-        adreSubTab: 'tutor',
+        id: 'education:hub',
+        label: 'Education Hub',
+        description: 'Andre Companion, three open doors & study tools',
+        tab: 'education',
         icon: GraduationCap,
-        starter: true,
+        starter: false,
+        badgeType: 'education_count',
       },
       {
-        id: 'learn:studio',
+        id: 'education:andre',
+        label: 'Andre Tutor',
+        description: 'Single Socratic companion (assessed-work boundary, learning ledger, level dial)',
+        tab: 'education',
+        educationDoor: 'none',
+        icon: GraduationCap,
+        starter: false,
+      },
+      {
+        id: 'education:lifelong',
+        label: 'Lifelong Learning',
+        description: 'Investigation Academy & continuing research methods',
+        tab: 'education',
+        educationDoor: 'Lifelong Learning',
+        icon: BookOpen,
+        starter: false,
+      },
+      {
+        id: 'education:studio',
         label: 'ADRE Studio & PDFs',
-        description: 'Offline PDF.js extraction & style profiles',
+        description: 'Read, annotate & track what was actually inspected',
         tab: 'adre',
         adreSubTab: 'studio',
         icon: Layers,
-        starter: true,
+        starter: false,
       },
       {
-        id: 'learn:forage',
+        id: 'education:forage',
         label: 'ADRE Forage & Chat',
-        description: 'Scholarly & public corpus lead search',
+        description: 'arXiv / PubMed gateways, manual link-out & study chat',
         tab: 'adre',
         adreSubTab: 'forage',
         icon: Search,
-        starter: true,
+        starter: false,
       },
       {
-        id: 'learn:university',
+        id: 'education:school',
+        label: 'School (Gr 1–12)',
+        description: 'Open door — no prerequisites, any order',
+        tab: 'upgrades',
+        upgradeSubTab: 'school',
+        icon: BookOpen,
+        starter: false,
+      },
+      {
+        id: 'education:university',
         label: 'University & College',
-        description: 'Global faculties, inline courses, tests & exams',
+        description: 'Open door — no prerequisites, any order',
         tab: 'upgrades',
         upgradeSubTab: 'university',
         icon: BookOpen,
-        starter: true,
-      },
-      {
-        id: 'learn:school',
-        label: 'School (Gr 1–12)',
-        description: 'Foundation, Intermediate, Senior & FET subjects',
-        tab: 'upgrades',
-        upgradeSubTab: 'school',
-        icon: GraduationCap,
-        starter: true,
+        starter: false,
       },
     ],
   },
@@ -220,83 +268,141 @@ export const LEFT_NAV_SECTIONS: LeftNavSection[] = [
       {
         id: 'tools:tea_room',
         label: 'Tea Room (Claim Checker)',
-        description: 'Playful speech & audio falsification ("pants on fire")',
+        description: 'Speech/text checks + merged WIT checker; saves flags to Evidence',
         tab: 'tea_room',
         icon: Flame,
-        starter: true,
+        starter: false,
+      },
+      {
+        id: 'tools:sa_local',
+        label: 'SA Cities & Growth',
+        description: 'Geolocate in SA, inspect townships & cities, thriving sectors & opportunities',
+        tab: 'ascent_hub',
+        ascentSection: 'local_sa',
+        icon: MapPin,
+        starter: false,
       },
       {
         id: 'tools:audio',
-        label: 'Audio Intelligence',
+        label: 'Audio',
         description: 'Audio capture & transcript review',
         tab: 'audio',
         icon: Mic,
-        starter: false,
-      },
-      {
-        id: 'tools:upgrades',
-        label: 'Upgrade Centre & Packs',
-        description: 'Declarative connectors & rule packs',
-        tab: 'upgrades',
-        upgradeSubTab: 'packs',
-        icon: Wrench,
-        starter: false,
-      },
-      {
-        id: 'tools:business_retail',
-        label: 'Business & Retail',
-        description: 'Retail intelligence, supplier ledger & diagnosis',
-        tab: 'business_retail',
-        icon: Store,
-        starter: true,
-      },
-      {
-        id: 'tools:trading',
-        label: 'Trading & Strategy Lab',
-        description: 'OHLCV market feeds & backtests',
-        tab: 'ascent_hub',
-        ascentSection: 'trading',
-        icon: TrendingUp,
         starter: false,
       },
     ],
   },
   {
     id: 'settings_more',
-    label: 'Settings and More',
+    label: 'Settings & More',
     icon: Settings,
     defaultExpanded: false,
-    primaryItemId: 'settings_more:upgrades',
+    primaryItemId: 'settings_more:settings',
     items: [
       {
+        id: 'settings_more:settings',
+        label: 'Settings, Version & Offline Report',
+        description: 'Single version, offline capability report, budget & constitution',
+        tab: 'settings_hub',
+        icon: Settings,
+        starter: true,
+      },
+      {
+        id: 'settings_more:improvements',
+        label: 'Self-Improvement & Playbooks',
+        description: 'Playbook router, replay loop & proposal cards',
+        tab: 'upgrades',
+        upgradeSubTab: 'nervous_system',
+        icon: Cpu,
+        starter: false,
+      },
+      {
+        id: 'settings_more:memory_loop',
+        label: 'Memory Vault & 7-Test Loop',
+        description: 'Records, Notes, Lessons, 6-step improvement approval & under-18 privacy gate',
+        tab: 'upgrades',
+        upgradeSubTab: 'memory_loop',
+        icon: Shield,
+        starter: false,
+      },
+      {
         id: 'settings_more:upgrades',
-        label: 'Upgrade Centre & Packs',
-        description: 'Import JSON packs, scanners & connectors',
+        label: 'Upgrade Centre',
+        description: 'Owner-approved packs & connectors (nothing auto-installs)',
         tab: 'upgrades',
         upgradeSubTab: 'packs',
         icon: Wrench,
-        starter: true,
+        starter: false,
       },
       {
         id: 'settings_more:apk',
-        label: 'HTML to APK Builder',
-        description: 'Export standalone Android bundle',
+        label: 'APK Builder',
+        description: 'Export standalone HTML or configure Android bundle',
         tab: 'apk',
         icon: Smartphone,
-        starter: true,
+        starter: false,
       },
       {
         id: 'settings_more:setup',
-        label: 'ASCENT Permissions & Feeds',
-        description: 'Location, market polling & quiet hours',
+        label: 'Setup (Weather & Alerts)',
+        description: 'Location, feeds & quiet hours',
         tab: 'ascent_hub',
         ascentSection: 'ascent_settings',
         icon: SlidersHorizontal,
-        starter: true,
+        starter: false,
+      },
+      {
+        id: 'settings_more:library',
+        label: 'Library & Files',
+        description: 'Local files, folders & backups',
+        tab: 'library',
+        icon: FolderOpen,
+        starter: false,
+      },
+      {
+        id: 'settings_more:ai_engine',
+        label: 'AI Model Router',
+        description: 'Free-tier routing health (needs server for live calls)',
+        tab: 'ai_engine',
+        icon: Bot,
+        starter: false,
+      },
+      {
+        id: 'settings_more:photo_studio',
+        label: 'Photo Studio',
+        description: 'Inspect images & crop layers (AI pictures stay outside Evidence)',
+        tab: 'photo_studio',
+        icon: Camera,
+        starter: false,
+      },
+      {
+        id: 'settings_more:pictures',
+        label: 'Picture Finder',
+        description: 'Search public imagery',
+        tab: 'picture_finder',
+        icon: Camera,
+        starter: false,
+      },
+      {
+        id: 'settings_more:business_retail',
+        label: 'Business & Retail',
+        description: 'Retail intelligence & supplier ledger',
+        tab: 'business_retail',
+        icon: Store,
+        starter: false,
+      },
+      {
+        id: 'settings_more:trading',
+        label: 'Trading & Strategy Lab',
+        description: 'OHLCV feeds & simulations',
+        tab: 'ascent_hub',
+        ascentSection: 'trading',
+        icon: TrendingUp,
+        starter: false,
       },
       {
         id: 'settings_more:qr',
-        label: 'Regenerative QR Share',
+        label: 'QR Share',
         description: 'Offline chunked QR case transfer',
         tab: 'qr_distribution',
         icon: QrCode,
@@ -304,18 +410,10 @@ export const LEFT_NAV_SECTIONS: LeftNavSection[] = [
       },
       {
         id: 'settings_more:mesh',
-        label: 'Local Mesh & P2P Portal',
+        label: 'Local Mesh & P2P',
         description: 'Local network discovery & peer sync',
         tab: 'mesh_portal',
         icon: Wifi,
-        starter: false,
-      },
-      {
-        id: 'settings_more:pictures',
-        label: 'Picture Finder & Studio',
-        description: 'Search verifiable imagery & develop layers',
-        tab: 'picture_finder',
-        icon: Camera,
         starter: false,
       },
     ],
@@ -329,21 +427,21 @@ export function matchesLeftNavItem(
     ascentSection?: AscentSectionKey;
     adreSubTab?: AdreSubTabKey;
     upgradeSubTab?: UpgradeSubTabKey;
+    educationDoor?: 'none' | 'School (Gr 1–12)' | 'University & College' | 'Lifelong Learning';
   }
 ): boolean {
+  if (ctx.tab === 'wit' && item.tab === 'tea_room') return true;
   if (item.tab !== ctx.tab) return false;
+  if (item.tab === 'education') {
+    if (item.educationDoor !== undefined) {
+      return item.educationDoor === (ctx.educationDoor || 'none');
+    }
+    return ctx.educationDoor === undefined;
+  }
   if (item.tab === 'ascent_hub') {
     const activeAscent = ctx.ascentSection || 'overview';
-    if (item.id === 'intelligence:tasks_alerts') {
-      return ['task_manager', 'alerts', 'cross_domain', 'research_bridge', 'archive_bridge', 'recommendations'].includes(
-        activeAscent
-      );
-    }
-    if (item.id === 'tools:trading' || item.id === 'intelligence:trading') {
+    if (item.id === 'settings_more:trading') {
       return activeAscent === 'trading' || activeAscent === 'strategy_lab';
-    }
-    if (item.id === 'intelligence:weather') {
-      return activeAscent === 'weather' || activeAscent === 'environmental';
     }
     return item.ascentSection === activeAscent;
   }
@@ -351,7 +449,7 @@ export function matchesLeftNavItem(
     return item.adreSubTab === (ctx.adreSubTab || 'studio');
   }
   if (item.tab === 'upgrades') {
-    const activeSub = ctx.upgradeSubTab || 'university';
+    const activeSub = ctx.upgradeSubTab || 'packs';
     return item.upgradeSubTab === activeSub;
   }
   return true;
@@ -362,6 +460,7 @@ export function findActiveSectionAndItem(ctx: {
   ascentSection?: AscentSectionKey;
   adreSubTab?: AdreSubTabKey;
   upgradeSubTab?: UpgradeSubTabKey;
+  educationDoor?: 'none' | 'School (Gr 1–12)' | 'University & College' | 'Lifelong Learning';
 }): { section: LeftNavSection; item: LeftNavDestination } {
   for (const section of LEFT_NAV_SECTIONS) {
     for (const item of section.items) {

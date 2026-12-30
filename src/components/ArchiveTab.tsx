@@ -23,10 +23,12 @@ import type {
 } from '../types/investigation.ts';
 import {
   analyzeResumptionState,
+  computeWorkspaceCounts,
   isArchivedStatus,
   statusLabel,
 } from '../lib/caseLifecycle.ts';
 import { listCaseBackupsApi, recoverCaseBackupApi } from '../lib/api.ts';
+import { findCrossCaseEntities } from '../lib/entityResolution.ts';
 
 interface ArchiveTabProps {
   cases: InvestigationCase[];
@@ -117,11 +119,17 @@ export const ArchiveTab: React.FC<ArchiveTabProps> = ({
   }, [cases]);
 
   const counts = useMemo(() => {
-    const active = cases.filter((c) => !isArchivedStatus(c.status)).length;
-    const archived = cases.filter((c) => c.status === 'ARCHIVED').length;
-    const completed = cases.filter((c) => c.status === 'COMPLETED').length;
-    return { total: cases.length, active, archived, completed };
+    const wc = computeWorkspaceCounts(cases);
+    return {
+      total: wc.total,
+      active: wc.openTotal,
+      archived: wc.archived,
+      completed: wc.completed,
+    };
   }, [cases]);
+
+  const crossCaseEntities = useMemo(() => findCrossCaseEntities(cases), [cases]);
+  const [showCrossCasePanel, setShowCrossCasePanel] = useState(true);
 
   const filteredCases = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -191,8 +199,12 @@ export const ArchiveTab: React.FC<ArchiveTabProps> = ({
     try {
       const list = await listCaseBackupsApi(caseId);
       setBackups(list);
-    } catch {
-      setBackups([]);
+    } catch (err: any) {
+      setBackupNotice(
+        err?.message
+          ? `Could not load backup history from server (${err.message}). Keeping what is already shown.`
+          : 'Could not reach the server to load backup history. Backups need server mode.'
+      );
     } finally {
       setLoadingBackups(false);
     }
@@ -448,6 +460,69 @@ export const ArchiveTab: React.FC<ArchiveTabProps> = ({
           ))}
         </div>
       </section>
+
+      {/* Cross-Case Entity Resolution Connections */}
+      {crossCaseEntities.length > 0 && (
+        <section className="p-4 sm:p-5 bg-white dark:bg-[#1E222D] border border-slate-200 dark:border-[#2A2E39] rounded-xl space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Cross-Case Entity Connections ({crossCaseEntities.length})
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Recurring actors matched across two or more investigations by canonical name, corporate suffix normalization, or alias.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCrossCasePanel((v) => !v)}
+              className="px-2.5 py-1.5 text-xs font-medium border border-slate-200 dark:border-[#2A2E39] rounded-md hover:border-[#2962FF] whitespace-nowrap"
+            >
+              {showCrossCasePanel ? 'Collapse' : 'Expand'}
+            </button>
+          </div>
+
+          {showCrossCasePanel && (
+            <div className="divide-y divide-slate-200 dark:divide-[#2A2E39]">
+              {crossCaseEntities.slice(0, 12).map((match) => (
+                <div key={match.canonicalKey} className="py-3 first:pt-1 last:pb-0 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white">
+                        {match.displayName}
+                      </span>
+                      <span className="ml-2 text-[11px] font-mono-tabular text-slate-500 dark:text-slate-400">
+                        {match.entityType} · {match.totalCases} cases · {match.totalEdges} total links
+                      </span>
+                    </div>
+                    {match.variants.length > 1 && (
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400 break-words">
+                        Variants: {match.variants.slice(0, 4).join(', ')}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {match.caseAppearances.map((app) => (
+                      <button
+                        key={app.caseId}
+                        type="button"
+                        onClick={() => void onSelectOrReopenCase(app.caseId)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] rounded-md border border-slate-200 dark:border-[#2A2E39] bg-slate-50 dark:bg-[#131722] text-slate-800 dark:text-slate-200 hover:border-[#2962FF] hover:text-[#2962FF] transition-colors min-h-[36px] text-left"
+                      >
+                        <FolderOpen className="w-3 h-3 shrink-0 text-[#2962FF]" />
+                        <span className="font-medium truncate max-w-[180px]">{app.caseTitle}</span>
+                        <span className="font-mono-tabular text-slate-500 dark:text-slate-400 shrink-0">
+                          · {app.edgeCount} link(s)
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Investigation Records List */}
       <section className="bg-white dark:bg-[#1E222D] border border-slate-200 dark:border-[#2A2E39] rounded-xl divide-y divide-slate-200 dark:divide-[#2A2E39]">
@@ -797,11 +872,11 @@ export const ArchiveTab: React.FC<ArchiveTabProps> = ({
       {/* Protected Permanent Deletion Confirmation Modal */}
       {deleteTarget && (
         <div
-          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-2.5 sm:p-4"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md bg-white dark:bg-[#1E222D] border border-red-300 dark:border-red-900 rounded-xl p-6 space-y-4">
+          <div className="w-full max-w-md bg-white dark:bg-[#1E222D] border border-red-300 dark:border-red-900 rounded-xl p-4 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
             <div className="flex items-start gap-3">
               <div className="p-2 rounded-lg bg-red-50 dark:bg-red-950/40 text-red-700 dark:text-red-400">
                 <ShieldAlert className="w-5 h-5" />

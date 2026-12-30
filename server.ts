@@ -8,6 +8,7 @@ import {
   assertSafeExternalUrl,
   ensureVaultDir,
   fetchSafeExternalText,
+  fetchWaybackSnapshot,
   runAutomatedIngestion,
   sha256Hex,
 } from './server/ingestion.ts';
@@ -16,9 +17,12 @@ import {
   createGeminiClient,
   critiqueInvestigation,
   extractDocumentIntelligence,
+  extractInterviewClues,
   generateUnbiasedReport,
   mapGlobalInterests,
+  prepareInvestigationPackage,
 } from './server/intelligence.ts';
+import { parseStructuredInvestigationPrompt } from './src/lib/investigationPrep.ts';
 import {
   assessQuestionAndPlan,
   challengeAndRefineOrchestration,
@@ -447,6 +451,72 @@ async function startServer() {
     }
   });
 
+  // Server-side Gemini proxy routes (exclusively using process.env.GEMINI_API_KEY)
+  app.post('/api/ai/gemini/verify', async (_req, res) => {
+    const ai = createGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        ok: false,
+        error: 'GEMINI_API_KEY is not configured on the server.',
+      });
+      return;
+    }
+    const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+    let lastError = 'Server Gemini verification failed.';
+    for (const model of models) {
+      try {
+        const result = await ai.models.generateContent({
+          model,
+          contents: 'Reply with OK',
+          config: { maxOutputTokens: 8, temperature: 0 },
+        });
+        if (result?.text !== undefined) {
+          res.json({ ok: true, model });
+          return;
+        }
+      } catch (err: any) {
+        lastError = err?.message || lastError;
+      }
+    }
+    res.status(502).json({ ok: false, error: lastError });
+  });
+
+  app.post('/api/ai/gemini/generate-json', async (req, res) => {
+    const ai = createGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured on the server.',
+      });
+      return;
+    }
+    const prompt = String(req.body?.prompt || '').trim();
+    if (!prompt || prompt.length > 40000) {
+      res.status(400).json({ error: 'prompt is required and must be under 40,000 characters.' });
+      return;
+    }
+    const requestedModel = String(req.body?.model || '').trim();
+    const allowedModels = new Set(['gemini-2.5-flash', 'gemini-2.0-flash']);
+    const model = allowedModels.has(requestedModel) ? requestedModel : 'gemini-2.5-flash';
+    try {
+      const result = await ai.models.generateContent({
+        model,
+        contents: prompt,
+        config: {
+          temperature: 0.1,
+          responseMimeType: 'application/json',
+        },
+      });
+      res.json({
+        ok: true,
+        provider: 'gemini',
+        model,
+        text: result?.text || '',
+      });
+    } catch (err: any) {
+      res.status(502).json({ error: err?.message || 'Server Gemini request failed.' });
+    }
+  });
+
   // SCAVENGER Regenerative QR Distribution & Release Integrity endpoints
   app.get('/api/distribution/manifest', async (_req, res) => {
     try {
@@ -501,7 +571,7 @@ async function startServer() {
         appName: String(body.appName || 'SCAVENGER'),
         packageName: String(body.packageName || 'com.scavenger.intelligence'),
         versionCode: Number(body.versionCode) || 103,
-        versionName: String(body.versionName || '10.2.1'),
+        versionName: String(body.versionName || '11.5.0'),
         orientation: String(body.orientation || 'sensor'),
       });
       res.json({ ok: true, ...result });
@@ -609,7 +679,7 @@ async function startServer() {
   };
 
   app.get('/r/scavenger', handleDynamicRedirect);
-  app.get('/dist/:source?', handleDynamicRedirect);
+  app.get(['/dist', '/dist/:source'], handleDynamicRedirect);
 
   // Independent Persistent Workspace & Verified Archive Vault endpoints
   app.get('/api/workspace/state', async (_req, res) => {
@@ -811,7 +881,10 @@ async function startServer() {
         return;
       }
       assertSafeExternalUrl(rawUrl);
-      const fetched = await fetchSafeExternalText(rawUrl, 9500);
+      const [fetched, snap] = await Promise.all([
+        fetchSafeExternalText(rawUrl, 9500),
+        fetchWaybackSnapshot(rawUrl),
+      ]);
       let host = 'web';
       try {
         host = new URL(fetched.url).hostname.replace(/^www\./, '');
@@ -832,10 +905,35 @@ async function startServer() {
         sha256: sha256Hex(fetched.text),
         ingestedAt: new Date().toISOString(),
         extracted: false,
+        archivedSnapshotUrl: snap.archivedSnapshotUrl,
+        archivedAt: snap.archivedAt,
       };
       res.json({ doc });
     } catch (err: any) {
       res.status(400).json({ error: err?.message || 'Failed to ingest URL.' });
+    }
+  });
+
+  // Wayback Machine snapshot verification & content-hash pinning (SSRF-hardened)
+  app.post('/api/ingest/snapshot', async (req, res) => {
+    try {
+      const rawUrl = String(req.body?.url || '').trim();
+      if (!rawUrl) {
+        res.status(400).json({ error: 'URL is required.' });
+        return;
+      }
+      const parsed = assertSafeExternalUrl(rawUrl);
+      const snap = await fetchWaybackSnapshot(parsed.toString());
+      res.json({
+        ok: true,
+        url: parsed.toString(),
+        archivedSnapshotUrl:
+          snap.archivedSnapshotUrl || `https://web.archive.org/save/${parsed.toString()}`,
+        archivedAt: snap.archivedAt || new Date().toISOString(),
+        verifiedAvailable: Boolean(snap.archivedSnapshotUrl),
+      });
+    } catch (err: any) {
+      res.status(400).json({ error: err?.message || 'Failed to check archive snapshot.' });
     }
   });
 
@@ -945,6 +1043,127 @@ async function startServer() {
       res.json({ critique });
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Critique failed.' });
+    }
+  });
+
+  // One-question AI-assisted investigation staging preparation (Stages 0-7 + Proposed Records)
+  app.post('/api/investigate/prepare', async (req, res) => {
+    try {
+      const question = String(req.body?.question || '').trim();
+      const scope = String(req.body?.scope || '').trim();
+      const investigation = req.body?.investigation as InvestigationCase | undefined;
+      const runIngestion = req.body?.runIngestion !== false;
+      const adapters = Array.isArray(req.body?.adapters)
+        ? req.body.adapters.map(String)
+        : ['impartial_news', 'academic', 'primary_records'];
+
+      if (!question || !investigation) {
+        res.status(400).json({ error: 'Both question and investigation payload are required.' });
+        return;
+      }
+
+      let workingCase: InvestigationCase = {
+        ...investigation,
+        question,
+        scope: scope || investigation.scope,
+      };
+      let newlyRetrievedDocs: SourceDoc[] = [];
+      let ingestionErrors: string[] = [];
+      const sourceAccessSummary: Array<{
+        adapterOrUrl: string;
+        status: 'fetched' | 'inaccessible' | 'no_results' | 'unavailable';
+        note: string;
+      }> = [];
+
+      if (runIngestion) {
+        try {
+          const parsedPrompt = parseStructuredInvestigationPrompt(question);
+          const ingestRes = await runAutomatedIngestion(ai, {
+            query: parsedPrompt.searchQuery || question,
+            scope: scope || investigation.scope,
+            adapters,
+            existingDocKeys: (investigation.docs || []).map((d) => d.pubKey || computePubKey(d)),
+          });
+          newlyRetrievedDocs = ingestRes.docs;
+          ingestionErrors = ingestRes.errors || [];
+          const existingIds = new Set((workingCase.docs || []).map((d) => d.id));
+          workingCase = {
+            ...workingCase,
+            docs: [
+              ...(workingCase.docs || []),
+              ...newlyRetrievedDocs.filter((d) => !existingIds.has(d.id)),
+            ],
+          };
+          for (const ad of ingestRes.adaptersRun || adapters) {
+            const matchedErr = ingestionErrors.find((e) =>
+              e.toLowerCase().includes(ad.toLowerCase().replace('_', ' '))
+            );
+            sourceAccessSummary.push({
+              adapterOrUrl: ad,
+              status: matchedErr
+                ? 'inaccessible'
+                : newlyRetrievedDocs.length > 0
+                ? 'fetched'
+                : 'no_results',
+              note:
+                matchedErr ||
+                `${newlyRetrievedDocs.length} new source(s) returned for query.`,
+            });
+          }
+        } catch (err: any) {
+          ingestionErrors.push(err?.message || 'Source retrieval step failed.');
+          sourceAccessSummary.push({
+            adapterOrUrl: adapters.join(', '),
+            status: 'inaccessible',
+            note: err?.message || 'Remote public sources unavailable.',
+          });
+        }
+      }
+
+      const prepared = await prepareInvestigationPackage(ai, {
+        question,
+        scope,
+        investigation: workingCase,
+        sourceAccessSummary: sourceAccessSummary.length ? sourceAccessSummary : undefined,
+        ingestionErrors,
+      });
+
+      res.json({
+        proposedRecords: prepared.proposedRecords,
+        preparation: prepared.preparation,
+        docs: newlyRetrievedDocs,
+        ingestionErrors,
+      });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Investigation preparation failed.' });
+    }
+  });
+
+  // Interview, speech, and testimony verbatim clue extraction (strictly research leads)
+  app.post('/api/investigate/interview-clues', async (req, res) => {
+    try {
+      const text = String(req.body?.text || '').trim();
+      const sourceTitle = String(req.body?.sourceTitle || 'Interview / Speech / Testimony').trim();
+      const sourceUrl = req.body?.sourceUrl ? String(req.body.sourceUrl).trim() : undefined;
+      const speaker = req.body?.speaker ? String(req.body.speaker).trim() : undefined;
+      const date = req.body?.date ? String(req.body.date).trim() : undefined;
+
+      if (!text || text.length < 20) {
+        res.status(400).json({ error: 'Provide interview, speech, or testimony text (at least 20 characters).' });
+        return;
+      }
+
+      const result = await extractInterviewClues(ai, {
+        text,
+        sourceTitle,
+        sourceUrl,
+        speaker,
+        date,
+      });
+
+      res.json(result);
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Interview clue extraction failed.' });
     }
   });
 
@@ -1870,7 +2089,7 @@ async function startServer() {
       const activeCase = req.body?.activeCase || null;
       let result;
       if (type === 'morning_briefing') {
-        result = await executeMorningBriefingRoutine(state, activeCase);
+        result = await executeMorningBriefingRoutine(state, activeCase, req.body?.saHubId);
       } else if (type === 'evening_review') {
         result = await executeEveningReviewRoutine(state, activeCase);
       } else if (type === 'weekly_report') {
@@ -2227,6 +2446,293 @@ async function startServer() {
     }
   });
 
+  app.post('/api/caps/adaptive-coach', async (req, res) => {
+    try {
+      if (!ai) {
+        res.status(503).json({
+          ok: false,
+          error:
+            'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to enable live Gemini adaptive coaching; on-device per-subject gap tracking and difficulty adjustment remain active.',
+        });
+        return;
+      }
+
+      const b = req.body || {};
+      const gradeLabel = String(b.gradeLabel || 'Grade 10').slice(0, 40);
+      const subjectTitle = String(b.subjectTitle || 'Mathematics').slice(0, 120);
+      const teachingLanguageId = String(b.teachingLanguageId || 'en').slice(0, 12);
+      const teachingLanguageName = String(b.teachingLanguageName || 'English').slice(0, 60);
+      const term = Number(b.term) || 1;
+      const weekInTerm = Number(b.weekInTerm) || 1;
+      const atpTopic = String(b.atpTopic || '').slice(0, 240);
+      const capsStrand = String(b.capsStrand || '').slice(0, 120);
+      const masteryPct = Number(b.masteryPct) || 0;
+      const dbeLevelLabel = String(b.dbeLevelLabel || '').slice(0, 80);
+      const recommendedTier = String(b.recommendedTier || 'standard');
+      const gaps = Array.isArray(b.knowledgeGaps) ? b.knowledgeGaps.slice(0, 6) : [];
+      const recentScores = Array.isArray(b.recentQuizScores) ? b.recentQuizScores.slice(0, 6) : [];
+      const learnerQuestion = String(b.learnerQuestion || '').trim().slice(0, 1000);
+
+      const responseSchema = {
+        type: 'object',
+        properties: {
+          diagnosisSummary: { type: 'string' },
+          adjustedDifficultyTier: { type: 'string', enum: ['scaffolded', 'standard', 'extension'] },
+          targetedExplanation: { type: 'string' },
+          tailoredActivity: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              prompt: { type: 'string' },
+              hints: { type: 'array', items: { type: 'string' } },
+              checkCriteria: { type: 'string' },
+            },
+            required: ['title', 'prompt', 'hints', 'checkCriteria'],
+          },
+          nextRecommendedFocus: {
+            type: 'object',
+            properties: {
+              term: { type: 'integer' },
+              week: { type: 'integer' },
+              reason: { type: 'string' },
+            },
+            required: ['term', 'week', 'reason'],
+          },
+          classroomSyncTip: { type: 'string' },
+        },
+        required: [
+          'diagnosisSummary',
+          'adjustedDifficultyTier',
+          'targetedExplanation',
+          'tailoredActivity',
+          'nextRecommendedFocus',
+          'classroomSyncTip',
+        ],
+      };
+
+      const languageGuidance =
+        teachingLanguageId !== 'en'
+          ? `5. Provide targetedExplanation and tailoredActivity.prompt in ${teachingLanguageName} paired with concise English glosses for official CAPS technical terms. Preserve original meaning and indigenous terminology, and note clearly inside classroomSyncTip if any translated phrasing should be checked by a fluent ${teachingLanguageName} teacher.`
+          : '5. Keep explanations clear and aligned with South African English DBE CAPS terminology.';
+
+      const prompt = `Provide adaptive South African DBE CAPS study coaching for this single subject ONLY.
+Grade: ${gradeLabel}
+Subject: ${subjectTitle}
+Preferred Teaching Language: ${teachingLanguageName} (${teachingLanguageId})
+Current ATP Position: Term ${term}, Week ${weekInTerm} — Topic: "${atpTopic}" (Strand: ${capsStrand})
+Independent Subject Mastery: ${masteryPct}% (${dbeLevelLabel})
+Current Adaptive Tier: ${recommendedTier}
+Detected Knowledge Gaps: ${gaps.length ? JSON.stringify(gaps) : 'None yet (baseline)'}
+Recent Weekly Quiz History: ${recentScores.length ? JSON.stringify(recentScores) : 'No quizzes attempted yet'}
+Learner Question / Request: ${learnerQuestion || 'Recommend the best next step and a tailored practice activity matching my current level and gaps.'}
+
+Requirements:
+1. Keep difficulty, terminology, and methods strictly accurate for ${gradeLabel} ${subjectTitle} under DBE CAPS.
+2. Address any listed knowledge gaps explicitly without lecturing or doing assessed schoolwork submissions for the learner.
+3. Frame advice as a supplementary companion reinforcing what the learner's schoolteacher teaches in class.
+4. Keep term between 1 and 4 and week between 1 and 10.
+${languageGuidance}`;
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        store: false,
+        system_instruction:
+          'You are a patient South African DBE CAPS supplementary learning coach fluent across South Africa’s 11 official languages. Adapt explanations and practice activities strictly to the selected grade, subject, preferred teaching language, and learner knowledge gaps. Never fabricate facts, never present uncertain translations as verified, and never replace formal classroom teaching.',
+        input: prompt,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: responseSchema,
+        } as any,
+      });
+
+      const rawText = String((interaction as any)?.output_text || '').trim();
+      if (!rawText) {
+        throw new Error('Empty coaching response returned by Gemini.');
+      }
+      const coaching = JSON.parse(rawText);
+      res.json({ ok: true, coaching, model: 'gemini-helium' });
+    } catch (err: any) {
+      const msg = err?.message || 'Adaptive CAPS coaching request failed.';
+      const status = /429|RESOURCE_EXHAUSTED|quota/i.test(msg) ? 429 : 500;
+      res.status(status).json({
+        ok: false,
+        error: msg,
+      });
+    }
+  });
+
+  app.post('/api/caps/multilingual-supplement', async (req, res) => {
+    try {
+      if (!ai) {
+        res.status(503).json({
+          ok: false,
+          error:
+            'GEMINI_API_KEY is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets to generate on-demand multilingual supplements with translation quality checks; curated 11-language glossaries, reading passages, and writing exercises remain available offline.',
+        });
+        return;
+      }
+
+      const b = req.body || {};
+      const gradeLabel = String(b.gradeLabel || 'Grade 10').slice(0, 40);
+      const subjectTitle = String(b.subjectTitle || 'Mathematics').slice(0, 120);
+      const term = Math.max(1, Math.min(4, Number(b.term) || 1));
+      const weekInTerm = Math.max(1, Math.min(10, Number(b.weekInTerm) || 1));
+      const atpTopic = String(b.atpTopic || '').slice(0, 240);
+      const capsStrand = String(b.capsStrand || '').slice(0, 120);
+      const teachingLanguageId = String(b.teachingLanguageId || 'en').slice(0, 12);
+      const teachingLanguageName = String(b.teachingLanguageName || 'English').slice(0, 60);
+      const nativeName = String(b.nativeName || teachingLanguageName).slice(0, 80);
+      const languageFamily = String(b.languageFamily || '').slice(0, 60);
+      const orthographySystem = String(b.orthographySystem || '').slice(0, 120);
+      const focusMode = String(b.focusMode || 'bilingual_explanation').slice(0, 40);
+      const difficultyTier = String(b.difficultyTier || 'standard').slice(0, 20);
+      const learnerQuestion = String(b.learnerQuestion || '').trim().slice(0, 800);
+      const existingGlossary = Array.isArray(b.existingGlossaryTerms)
+        ? b.existingGlossaryTerms.slice(0, 10)
+        : [];
+
+      if (!atpTopic) {
+        res.status(400).json({ ok: false, error: 'atpTopic is required.' });
+        return;
+      }
+
+      const responseSchema = {
+        type: 'object',
+        properties: {
+          titleTarget: { type: 'string' },
+          titleEnglish: { type: 'string' },
+          explanationTarget: { type: 'string' },
+          explanationEnglish: { type: 'string' },
+          keyTerminology: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                englishTerm: { type: 'string' },
+                targetTerm: { type: 'string' },
+                meaningNote: { type: 'string' },
+                preservedOriginalTerm: { type: 'string' },
+                confidence: { type: 'string', enum: ['high', 'moderate', 'uncertain'] },
+              },
+              required: ['englishTerm', 'targetTerm', 'meaningNote', 'preservedOriginalTerm', 'confidence'],
+            },
+          },
+          workedExample: {
+            type: 'object',
+            properties: {
+              promptTarget: { type: 'string' },
+              promptEnglish: { type: 'string' },
+              stepsTarget: { type: 'array', items: { type: 'string' } },
+              answer: { type: 'string' },
+            },
+            required: ['promptTarget', 'promptEnglish', 'stepsTarget', 'answer'],
+          },
+          exercise: {
+            type: 'object',
+            properties: {
+              title: { type: 'string' },
+              instructionsTarget: { type: 'string' },
+              instructionsEnglish: { type: 'string' },
+              hints: { type: 'array', items: { type: 'string' } },
+              markingCriteria: { type: 'string' },
+            },
+            required: ['title', 'instructionsTarget', 'instructionsEnglish', 'hints', 'markingCriteria'],
+          },
+          quickCheckQuiz: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                questionTarget: { type: 'string' },
+                questionEnglish: { type: 'string' },
+                options: { type: 'array', items: { type: 'string' } },
+                correctIndex: { type: 'integer' },
+                explanation: { type: 'string' },
+              },
+              required: ['questionTarget', 'questionEnglish', 'options', 'correctIndex', 'explanation'],
+            },
+          },
+          translationQualityCheck: {
+            type: 'object',
+            properties: {
+              overallConfidence: { type: 'string', enum: ['high', 'moderate', 'uncertain'] },
+              terminologyPreserved: { type: 'boolean' },
+              backTranslationCheck: { type: 'string' },
+              orthographyAndGrammarNotes: { type: 'string' },
+              uncertainPhrases: { type: 'array', items: { type: 'string' } },
+              verificationNotice: { type: 'string' },
+            },
+            required: [
+              'overallConfidence',
+              'terminologyPreserved',
+              'backTranslationCheck',
+              'orthographyAndGrammarNotes',
+              'uncertainPhrases',
+              'verificationNotice',
+            ],
+          },
+        },
+        required: [
+          'titleTarget',
+          'titleEnglish',
+          'explanationTarget',
+          'explanationEnglish',
+          'keyTerminology',
+          'workedExample',
+          'exercise',
+          'quickCheckQuiz',
+          'translationQualityCheck',
+        ],
+      };
+
+      const prompt = `Create a supplementary bilingual South African DBE CAPS learning pack in ${teachingLanguageName} (${nativeName}, code: ${teachingLanguageId}) paired with English.
+Grade: ${gradeLabel}
+Subject: ${subjectTitle}
+ATP Position: Term ${term}, Week ${weekInTerm} — Topic: "${atpTopic}" (Strand: ${capsStrand})
+Focus Mode: ${focusMode}
+Adaptive Difficulty Tier: ${difficultyTier}
+Language Family: ${languageFamily}
+Orthography Standard: ${orthographySystem}
+Existing Curated Terms to Respect: ${existingGlossary.length ? JSON.stringify(existingGlossary) : 'None supplied'}
+Optional Learner Question: ${learnerQuestion || 'Provide a clear supplementary explanation, worked example, exercise, and 2 quick check questions.'}
+
+Strict Quality & Honesty Rules:
+1. Keep the CAPS grade level, subject learning outcome, equations, units, and scientific/mathematical symbols 100% IDENTICAL across both languages.
+2. Preserve official indigenous terminology and authentic orthography/diacritics (e.g., š in Sepedi; ḓ, ṱ, ḽ, ṋ, ṅ in Tshivenda; ê, ô in Setswana; conjunctive spacing in Nguni; disjunctive spacing in Sotho-Tswana/Tshivenda/Xitsonga; STOMPI in Afrikaans).
+3. If an exact specialist ${teachingLanguageName} equivalent for a STEM/commerce term is uncertain or varies regionally, keep the English term in parentheses inside targetTerm, set confidence to "uncertain" or "moderate", and list it explicitly in translationQualityCheck.uncertainPhrases.
+4. Provide a concise English backTranslationCheck summarizing what the ${teachingLanguageName} explanation literally communicates so a learner/teacher can audit meaning fidelity.
+5. Never claim the translation is officially certified or DBE-verified. Set verificationNotice to remind the learner to verify uncertain phrasing with a fluent ${teachingLanguageName} teacher.`;
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        store: false,
+        system_instruction:
+          'You are a careful South African DBE CAPS multilingual curriculum assistant supporting all 11 official languages (English, Afrikaans, isiZulu, isiXhosa, isiNdebele, Sepedi, Sesotho, Setswana, siSwati, Tshivenda, Xitsonga). Always preserve meaning and indigenous terminology, perform a rigorous back-translation quality check, and explicitly flag any uncertain phrases instead of guessing.',
+        input: prompt,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: responseSchema,
+        } as any,
+      });
+
+      const rawText = String((interaction as any)?.output_text || '').trim();
+      if (!rawText) {
+        throw new Error('Empty multilingual supplement returned by Gemini.');
+      }
+      const supplement = JSON.parse(rawText);
+      res.json({ ok: true, supplement, model: 'gemini-helium' });
+    } catch (err: any) {
+      const msg = err?.message || 'Multilingual CAPS supplement generation failed.';
+      const status = /429|RESOURCE_EXHAUSTED|quota/i.test(msg) ? 429 : 500;
+      res.status(status).json({
+        ok: false,
+        error: msg,
+      });
+    }
+  });
+
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -2277,7 +2783,8 @@ export class ErrorOverlay {}
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
     app.use(express.static(distDir));
-    app.get('*', async (_req, res) => {
+    app.use(async (req, res, next) => {
+      if (req.method !== 'GET') return next();
       const indexHtml = await fs.readFile(path.resolve(distDir, 'index.html'), 'utf8');
       res.setHeader('Content-Type', 'text/html');
       res.send(indexHtml);

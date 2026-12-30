@@ -7,6 +7,11 @@ import type {
   AdreStudioDocument,
 } from '../types/adre.ts';
 import { evaluateAdreSafetyGate } from './adreRules.ts';
+import {
+  formatBytes,
+  readFileInChunksAsArrayBuffer,
+  readFileInChunksAsText,
+} from './chunkedFileReader.ts';
 
 // Configure local bundled PDF.js worker (no external CDN dependency — works offline & in standalone APK)
 if (typeof window !== 'undefined' && pdfjsLib?.GlobalWorkerOptions) {
@@ -142,8 +147,17 @@ function decodeXmlEntities(xml: string): string {
     .replace(/&#39;|&apos;/g, "'");
 }
 
-async function extractOfficeDocumentText(file: File, format: 'XLSX' | 'DOCX' | 'PPTX'): Promise<{ text: string; pageCount: number }> {
-  const buffer = await file.arrayBuffer();
+async function extractOfficeDocumentText(
+  file: File,
+  format: 'XLSX' | 'DOCX' | 'PPTX',
+  onProgress?: (label: string) => void
+): Promise<{ text: string; pageCount: number }> {
+  const buffer = await readFileInChunksAsArrayBuffer(file, {
+    onProgress: (p) =>
+      onProgress?.(
+        `Reading ${format}: ${p.percent}% (${formatBytes(p.loadedBytes)} / ${formatBytes(p.totalBytes)})`
+      ),
+  });
   const zip = await JSZip.loadAsync(buffer);
 
   if (format === 'DOCX') {
@@ -248,7 +262,7 @@ async function extractOfficeDocumentText(file: File, format: 'XLSX' | 'DOCX' | '
   if (!finalText.trim()) {
     throw new Error('This spreadsheet contains no readable text cells.');
   }
-  return { text: finalText.slice(0, 180000), pageCount: Math.max(1, sheetNames.length || 1) };
+  return { text: finalText, pageCount: Math.max(1, sheetNames.length || 1) };
 }
 
 export function cleanSubtitleTranscript(raw: string): string {
@@ -344,8 +358,14 @@ export async function extractDocumentContent(
   const format = detectFileFormat(file.name);
 
   if (format === 'PDF') {
-    onProgress('Opening PDF stream...');
-    const buffer = await file.arrayBuffer();
+    onProgress('Reading PDF in small parts...');
+    const buffer = await readFileInChunksAsArrayBuffer(file, {
+      onProgress: (p) =>
+        onProgress(
+          `Reading PDF: ${p.percent}% (${formatBytes(p.loadedBytes)} / ${formatBytes(p.totalBytes)})`
+        ),
+    });
+    onProgress('Opening PDF pages...');
     const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(buffer) });
     const pdf = await loadingTask.promise;
     const totalPages = pdf.numPages;
@@ -401,8 +421,8 @@ export async function extractDocumentContent(
   }
 
   if (format === 'XLSX' || format === 'DOCX' || format === 'PPTX') {
-    onProgress(`Unpacking ${format} document text...`);
-    const office = await extractOfficeDocumentText(file, format);
+    onProgress(`Unpacking ${format} document in small parts...`);
+    const office = await extractOfficeDocumentText(file, format, onProgress);
     return {
       format,
       pageCount: office.pageCount,
@@ -411,8 +431,13 @@ export async function extractDocumentContent(
     };
   }
 
-  onProgress(`Reading ${format} text...`);
-  const rawText = await file.text();
+  onProgress(`Reading ${format} text in small parts...`);
+  const rawText = await readFileInChunksAsText(file, {
+    onProgress: (p) =>
+      onProgress(
+        `Reading ${format}: ${p.percent}% (${formatBytes(p.loadedBytes)} / ${formatBytes(p.totalBytes)})`
+      ),
+  });
   if (isCorruptBinaryGarbage(rawText)) {
     throw new Error(
       `This file ("${file.name}") appears to contain binary or compressed data instead of readable text.`
@@ -1139,7 +1164,7 @@ export function crossReferenceAndSelectScripts(params: {
 
     // 4. Whole-word frequency check against extracted text for query terms missed by line filters
     if (qTerms.length > 0 && score === 0) {
-      const textLower = doc.extractedText.slice(0, 60000).toLowerCase();
+      const textLower = doc.extractedText.toLowerCase();
       const rawHits = qTerms.filter((t) =>
         new RegExp(`\\b${escapeRegExp(t)}\\b`, 'i').test(textLower)
       );

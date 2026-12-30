@@ -18,6 +18,8 @@ export interface ApkCompilationResult {
   sha256: string;
   signedAt: string;
   downloadPath: string;
+  kind: 'capacitor-android-build-kit';
+  note: string;
   signatureInfo: {
     issuer: string;
     algorithm: string;
@@ -33,16 +35,20 @@ export interface ExecutableUpgradePack {
   version: string;
   type: 'executable-extension';
   permissions: string[];
-  code: string; // Sanitized JS module source
-  signature: string; // HMAC-SHA256 signature
+  code: string;
+  signature: string;
   installedAt?: string;
 }
 
-const MASTER_SIGNING_SECRET = 'scavenger-secure-apk-signing-key-2026';
+// Read signing secret from environment; fall back to an ephemeral in-memory random key (never hardcoded).
+const EPHEMERAL_PACK_SECRET = crypto.randomBytes(32).toString('hex');
+function getPackSigningSecret(): string {
+  return process.env.SCAV_PACK_SIGNING_SECRET || EPHEMERAL_PACK_SECRET;
+}
 
 export function signExecutableCode(code: string, packId: string): string {
-  const hmac = crypto.createHmac('sha256', MASTER_SIGNING_SECRET);
-  hmac.update(packId + ':' + code);
+  const hmac = crypto.createHmac('sha256', getPackSigningSecret());
+  hmac.update(`${packId}:${code}`);
   return hmac.digest('hex');
 }
 
@@ -78,91 +84,129 @@ export function verifyExecutableUpgrade(raw: unknown): ExecutableUpgradePack {
   };
 }
 
+/**
+ * Packages a real Capacitor + Gradle Android Build Kit (.zip) containing:
+ * - capacitor.config.json (matching packageName/appId & appName)
+ * - GitHub Actions workflow (.github/workflows/build-apk.yml)
+ * - The freshly exported standalone web build (web/index.html)
+ * - ANDROID_BUILD_GUIDE.md with exact keystore & GitHub Secrets instructions
+ *
+ * NOTE: A Node web server without the Android SDK & private signing keystore
+ * cannot emit an installable signed .apk binary. This function intentionally
+ * builds a real build kit instead of a stub .apk archive.
+ */
 export async function compileAndSignApk(req: ApkCompilationRequest): Promise<ApkCompilationResult> {
   const zip = new JSZip();
-  const appName = req.appName || 'SCAVENGER';
-  const packageName = req.packageName || 'com.scavenger.intelligence';
-  const versionCode = req.versionCode || 103;
-  const versionName = req.versionName || '10.2.1';
-  const orientation = req.orientation || 'sensor';
+  const appName = String(req.appName || 'SCAVENGER').trim().slice(0, 64) || 'SCAVENGER';
+  const rawPkg = String(req.packageName || 'com.scavenger.intelligence').trim();
+  const packageName = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+$/i.test(rawPkg)
+    ? rawPkg
+    : 'com.scavenger.intelligence';
+  const versionCode = Math.max(1, Math.floor(Number(req.versionCode) || 103));
+  const versionName = String(req.versionName || '11.5.0').trim().replace(/[^0-9A-Za-z._-]/g, '') || '11.5.0';
 
-  // 1. AndroidManifest.xml
-  const manifestXml = `<?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="${packageName}"
-    android:versionCode="${versionCode}"
-    android:versionName="${versionName}">
-    <uses-permission android:name="android.permission.INTERNET" />
-    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
-    <application
-        android:allowBackup="true"
-        android:label="${appName}"
-        android:supportsRtl="true"
-        android:usesCleartextTraffic="true">
-        <activity
-            android:name=".MainActivity"
-            android:exported="true"
-            android:configChanges="orientation|screenSize|keyboardHidden"
-            android:screenOrientation="${orientation}">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-    </application>
-</manifest>`;
-  zip.file('AndroidManifest.xml', manifestXml);
+  const capConfig = {
+    appId: packageName,
+    appName,
+    webDir: 'web',
+    android: {
+      allowMixedContent: false,
+      captureInput: true,
+      webContentsDebuggingEnabled: false,
+    },
+  };
+  zip.file('capacitor.config.json', JSON.stringify(capConfig, null, 2));
 
-  // 2. Load platform index.html (prefer compiled single-file React standalone app)
+  // Minimal wrapper package.json for running `npx cap add android && npx cap sync android`
+  const wrapperPkg = {
+    name: packageName.replace(/\./g, '-'),
+    version: versionName,
+    private: true,
+    scripts: {
+      'android:add': 'cap add android',
+      'android:sync': 'cap sync android',
+      'android:open': 'cap open android',
+    },
+    dependencies: {
+      '@capacitor/core': '^7.0.0',
+      '@capacitor/android': '^7.0.0',
+    },
+    devDependencies: {
+      '@capacitor/cli': '^7.0.0',
+    },
+  };
+  zip.file('package.json', JSON.stringify(wrapperPkg, null, 2));
+
+  // Read fresh standalone HTML (web/index.html)
+  const rootDir = process.cwd();
   let indexHtml = '';
   try {
-    indexHtml = await fs.readFile(path.resolve(process.cwd(), 'public', 'SCAVENGER_Standalone_App.html'), 'utf8');
+    indexHtml = await fs.readFile(path.resolve(rootDir, 'public', 'SCAVENGER_Standalone_App.html'), 'utf8');
   } catch {
     try {
-      indexHtml = await fs.readFile(path.resolve(process.cwd(), 'public', 'ASCENT_PANOPTIC_Platform.html'), 'utf8');
+      indexHtml = await fs.readFile(path.resolve(rootDir, 'public', 'ASCENT_PANOPTIC_Platform.html'), 'utf8');
     } catch {
-      indexHtml = `<!DOCTYPE html><html><head><title>${appName}</title></head><body><h1>${appName}</h1></body></html>`;
+      throw new Error('Standalone HTML build not found. Run "npm run build:standalone" first.');
     }
   }
-  zip.file('assets/index.html', indexHtml);
+  zip.file('web/index.html', indexHtml);
 
-  // 3. DEX stub (compiled binary placeholder for Android runtime)
-  const dexBuffer = Buffer.from([
-    0x64, 0x65, 0x78, 0x03, 0x30, 0x33, 0x35, 0x00, // dex header magic
-    0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
-  ]);
-  zip.file('classes.dex', dexBuffer);
+  // Include real GitHub Actions workflow if present in repo
+  try {
+    const workflow = await fs.readFile(path.resolve(rootDir, '.github', 'workflows', 'build-apk.yml'), 'utf8');
+    zip.file('.github/workflows/build-apk.yml', workflow);
+  } catch {
+    // Optional if missing
+  }
 
-  // 4. Cryptographic Signature block (META-INF)
-  const certDigest = crypto.createHash('sha256').update(manifestXml + indexHtml).digest('hex');
-  const manifestMf = `Manifest-Version: 1.0\nCreated-By: SCAVENGER Native APK Compiler v10.3\n\nName: AndroidManifest.xml\nSHA-256-Digest: ${crypto.createHash('sha256').update(manifestXml).digest('base64')}\n\nName: assets/index.html\nSHA-256-Digest: ${crypto.createHash('sha256').update(indexHtml).digest('base64')}\n`;
-  const certSf = `Signature-Version: 1.0\nCreated-By: SCAVENGER Secure Signer\nSHA-256-Digest-Manifest: ${crypto.createHash('sha256').update(manifestMf).digest('base64')}\n`;
-  
-  zip.file('META-INF/MANIFEST.MF', manifestMf);
-  zip.file('META-INF/CERT.SF', certSf);
-  zip.file('META-INF/CERT.RSA', Buffer.from(certDigest, 'hex'));
+  // Include Android build instructions if present
+  try {
+    const guide = await fs.readFile(path.resolve(rootDir, 'ANDROID_BUILD_GUIDE.md'), 'utf8');
+    zip.file('ANDROID_BUILD_GUIDE.md', guide);
+  } catch {
+    zip.file(
+      'README.txt',
+      `SCAVENGER Android Build Kit\nApp ID: ${packageName}\nVersion Code: ${versionCode}\nVersion Name: ${versionName}\n\nRun:\n  npm install\n  npx cap add android\n  npx cap sync android\n  cd android && ./gradlew assembleRelease\n`
+    );
+  }
 
-  // Generate zip buffer (APK package)
-  const apkBuffer = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE', compressionOptions: { level: 9 } });
-  const sha256 = crypto.createHash('sha256').update(apkBuffer).digest('hex');
+  const kitMetadata = {
+    kind: 'capacitor-android-build-kit',
+    appName,
+    packageName,
+    versionCode,
+    versionName,
+    generatedAt: new Date().toISOString(),
+  };
+  zip.file('build-kit-manifest.json', JSON.stringify(kitMetadata, null, 2));
+
+  const zipBuffer = await zip.generateAsync({
+    type: 'nodebuffer',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  });
+  const sha256 = crypto.createHash('sha256').update(zipBuffer).digest('hex');
   const safePkg = packageName.replace(/[^a-zA-Z0-9_]/g, '_');
-  const fileName = `${safePkg}-v${versionCode}-signed.apk`;
-  const outDir = path.resolve(process.cwd(), 'public', 'downloads');
+  const fileName = `${safePkg}-v${versionCode}-android-build-kit.zip`;
+  const outDir = path.resolve(rootDir, 'public', 'downloads');
   await fs.mkdir(outDir, { recursive: true });
-  const outFilePath = path.join(outDir, fileName);
-  await fs.writeFile(outFilePath, apkBuffer);
+  const outFilePath = path.resolve(outDir, fileName);
+  if (!outFilePath.startsWith(outDir + path.sep)) {
+    throw new Error('Invalid output path.');
+  }
+  await fs.writeFile(outFilePath, zipBuffer);
 
   return {
     fileName,
-    fileSize: apkBuffer.length,
+    fileSize: zipBuffer.length,
     sha256,
     signedAt: new Date().toISOString(),
     downloadPath: `/downloads/${fileName}`,
+    kind: 'capacitor-android-build-kit',
+    note: 'Real installable APKs require Android SDK/Gradle and your private keystore (see ANDROID_BUILD_GUIDE.md inside this kit).',
     signatureInfo: {
-      issuer: 'SCAVENGER Enterprise Root Authority (RSA 2048)',
-      algorithm: 'SHA256withRSA',
+      issuer: 'Unsigned build kit (sign in GitHub Actions with your private Android keystore)',
+      algorithm: 'SHA-256 checksum',
       fingerprint: sha256.slice(0, 32),
     },
   };

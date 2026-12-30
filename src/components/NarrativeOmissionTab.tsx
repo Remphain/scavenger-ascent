@@ -118,7 +118,8 @@ export const NarrativeOmissionTab: React.FC<NarrativeOmissionTabProps> = ({
           </div>
 
           <p className="text-xs text-stone-700 dark:text-zinc-300 leading-relaxed">
-            {analysis.balanceMetrics.balanceVerdict}
+            <strong>Balance flag (not a verdict):</strong>{' '}
+            {String(analysis.balanceMetrics.balanceVerdict || '').replace(/\bverdict\b/gi, 'flag')}
           </p>
 
           <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 text-xs">
@@ -508,7 +509,7 @@ export const NarrativeOmissionTab: React.FC<NarrativeOmissionTabProps> = ({
                 {analysis.associationWarnings.map((w, idx) => (
                   <div key={idx} className="py-3 space-y-1 text-xs">
                     <div className="font-semibold text-stone-900 dark:text-zinc-100">
-                      {w.claim} · Evidence Level {w.evidenceLevel}/7
+                      {w.claim} · {w.evidenceLevel >= 5 ? 'supported (multiple roots)' : 'unproven (so far)'}
                     </div>
                     <p className="text-stone-600 dark:text-zinc-300">{w.reason}</p>
                   </div>

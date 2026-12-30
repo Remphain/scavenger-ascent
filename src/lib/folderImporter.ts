@@ -1,6 +1,8 @@
 import JSZip from 'jszip';
 import type { SourceCategory, SourceDoc } from '../types/investigation.ts';
 import { computePubKey, norm, uid } from './scav.ts';
+import { is7zDecoderAvailable, extract7zArchive } from './sevenZipDecoder.ts';
+import { formatBytes, readFileInChunksAsArrayBuffer } from './chunkedFileReader.ts';
 
 export type ExtractionStatus =
   | 'text-extracted'
@@ -299,28 +301,94 @@ function stripRtf(raw: string): string {
     .trim();
 }
 
-async function extractPdfText(buffer: ArrayBuffer): Promise<{ text: string; status: ExtractionStatus }> {
+export interface PdfExtractionResult {
+  text: string;
+  status: ExtractionStatus;
+  pageCount: number;
+  charCount: number;
+}
+
+export async function extractPdfText(
+  buffer: ArrayBuffer,
+  options?: { onPageProgress?: (page: number, totalPages: number) => void }
+): Promise<PdfExtractionResult> {
   try {
-    const pdfjs = await import('pdfjs-dist');
-    const doc = await pdfjs.getDocument({ data: new Uint8Array(buffer), useSystemFonts: true }).promise;
-    const pages = Math.min(doc.numPages, 40);
+    const PromiseWithTry = Promise as unknown as {
+      try?: <T, A extends unknown[]>(fn: (...args: A) => T | PromiseLike<T>, ...args: A) => Promise<T>;
+    };
+    if (typeof PromiseWithTry.try !== 'function') {
+      PromiseWithTry.try = function <T, A extends unknown[]>(
+        fn: (...args: A) => T | PromiseLike<T>,
+        ...args: A
+      ): Promise<T> {
+        return new Promise<T>((resolve, reject) => {
+          try {
+            resolve(fn(...args));
+          } catch (err) {
+            reject(err);
+          }
+        });
+      };
+    }
+    const isBrowser = typeof window !== 'undefined';
+    const legacyPdfModulePath = ['pdfjs-dist', 'legacy', 'build', 'pdf.mjs'].join('/');
+    const pdfjs = isBrowser
+      ? await import('pdfjs-dist')
+      : ((await import(/* @vite-ignore */ legacyPdfModulePath)) as typeof import('pdfjs-dist'));
+    if (pdfjs?.GlobalWorkerOptions && !pdfjs.GlobalWorkerOptions.workerSrc) {
+      if (isBrowser) {
+        try {
+          const workerMod = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+          if (workerMod?.default) pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default;
+        } catch {
+          pdfjs.GlobalWorkerOptions.workerSrc = new URL(
+            'pdfjs-dist/build/pdf.worker.min.mjs',
+            import.meta.url
+          ).toString();
+        }
+      } else {
+        const legacyWorkerModulePath = ['pdfjs-dist', 'legacy', 'build', 'pdf.worker.mjs'].join('/');
+        try {
+          if (typeof import.meta.resolve === 'function') {
+            pdfjs.GlobalWorkerOptions.workerSrc = import.meta.resolve(legacyWorkerModulePath);
+          } else {
+            pdfjs.GlobalWorkerOptions.workerSrc = legacyWorkerModulePath;
+          }
+        } catch {
+          pdfjs.GlobalWorkerOptions.workerSrc = legacyWorkerModulePath;
+        }
+      }
+    }
+    // Clone bytes before passing to PDF.js so its Web Worker cannot transfer/detach the caller's ArrayBuffer.
+    const pdfBytes = new Uint8Array(buffer.slice(0));
+    const doc = await pdfjs.getDocument({
+      data: pdfBytes,
+      useSystemFonts: true,
+      verbosity: 0,
+    }).promise;
+    const totalPages = doc.numPages;
     const chunks: string[] = [];
-    for (let i = 1; i <= pages; i++) {
+    for (let i = 1; i <= totalPages; i++) {
       const page = await doc.getPage(i);
       const tc = await page.getTextContent();
       const pageStr = tc.items
-        .map((it: any) => (typeof it?.str === 'string' ? it.str : ''))
+        .map((it: unknown) => (typeof (it as { str?: unknown })?.str === 'string' ? String((it as { str?: string }).str) : ''))
         .join(' ')
         .trim();
       if (pageStr) chunks.push(`[p.${i}] ${pageStr}`);
+      options?.onPageProgress?.(i, totalPages);
+      if (i % 5 === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
     }
     const text = chunks.join('\n\n').trim();
     if (text.length < 30) {
-      return { text: '', status: 'no-text-layer-detected' };
+      return { text: '', status: 'no-text-layer-detected', pageCount: totalPages, charCount: 0 };
     }
-    return { text: text.slice(0, 80000), status: 'text-extracted' };
-  } catch {
-    return { text: '', status: 'needs-extraction-review' };
+    return { text, status: 'text-extracted', pageCount: totalPages, charCount: text.length };
+  } catch (err) {
+    console.warn('[extractPdfText] PDF extraction error:', err);
+    return { text: '', status: 'needs-extraction-review', pageCount: 0, charCount: 0 };
   }
 }
 
@@ -345,9 +413,9 @@ async function extractOfficeXmlText(buffer: ArrayBuffer, ext: string): Promise<{
       }
       const sheets = Object.keys(zip.files).filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(k)).sort();
       const lines: string[] = [];
-      for (const s of sheets.slice(0, 20)) {
+      for (const s of sheets) {
         const xml = await zip.files[s].async('string');
-        for (const row of (xml.match(/<row\b[\s\S]*?<\/row>/gi) || []).slice(0, 800)) {
+        for (const row of xml.match(/<row\b[\s\S]*?<\/row>/gi) || []) {
           const vals: string[] = [];
           for (const cell of row.match(/<c\b[\s\S]*?<\/c>/gi) || []) {
             const ct = cell.match(/\bt="([^"]+)"/i)?.[1] || '';
@@ -371,7 +439,7 @@ async function extractOfficeXmlText(buffer: ArrayBuffer, ext: string): Promise<{
       }
       const combined = lines.length > 0 ? lines.join('\n') : sharedStrings.filter(Boolean).join('\n');
       return combined.trim()
-        ? { text: combined.slice(0, 80000), status: 'text-extracted' }
+        ? { text: combined, status: 'text-extracted' }
         : { text: '', status: 'no-text-layer-detected' };
     }
     const targetRegex =
@@ -381,14 +449,14 @@ async function extractOfficeXmlText(buffer: ArrayBuffer, ext: string): Promise<{
     const files = Object.keys(zip.files).filter((k) => targetRegex.test(k)).sort();
     if (!files.length) return { text: '', status: 'needs-extraction-review' };
     const parts: string[] = [];
-    for (const f of files.slice(0, 60)) {
+    for (const f of files) {
       const xml = await zip.files[f].async('string');
       const plain = xml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
       if (plain) parts.push(plain);
     }
     const combined = parts.join('\n').trim();
     return combined
-      ? { text: combined.slice(0, 80000), status: 'text-extracted' }
+      ? { text: combined, status: 'text-extracted' }
       : { text: '', status: 'no-text-layer-detected' };
   } catch {
     return { text: '', status: 'needs-extraction-review' };
@@ -398,13 +466,19 @@ async function extractOfficeXmlText(buffer: ArrayBuffer, ext: string): Promise<{
 export async function extractSingleFileBytes(
   fileName: string,
   buffer: ArrayBuffer
-): Promise<{ supported: boolean; text: string; extractionStatus: ExtractionStatus; note?: string }> {
+): Promise<{
+  supported: boolean;
+  text: string;
+  extractionStatus: ExtractionStatus;
+  pageCount?: number;
+  note?: string;
+}> {
   const ext = (fileName.split('.').pop() || '').toLowerCase();
   if (['txt', 'md', 'csv', 'json', 'log'].includes(ext)) {
     const raw = new TextDecoder('utf-8', { fatal: false }).decode(buffer).trim();
     return {
       supported: true,
-      text: raw.slice(0, 80000),
+      text: raw,
       extractionStatus: raw.length > 0 ? 'text-extracted' : 'no-text-layer-detected',
     };
   }
@@ -413,7 +487,7 @@ export async function extractSingleFileBytes(
     const clean = stripActiveMarkup(raw);
     return {
       supported: true,
-      text: clean.slice(0, 80000),
+      text: clean,
       extractionStatus: clean.length > 0 ? 'text-extracted' : 'no-text-layer-detected',
     };
   }
@@ -422,7 +496,7 @@ export async function extractSingleFileBytes(
     const clean = stripRtf(raw);
     return {
       supported: true,
-      text: clean.slice(0, 80000),
+      text: clean,
       extractionStatus: clean.length > 0 ? 'text-extracted' : 'no-text-layer-detected',
     };
   }
@@ -432,11 +506,14 @@ export async function extractSingleFileBytes(
       supported: true,
       text: res.text,
       extractionStatus: res.status,
+      pageCount: res.pageCount || undefined,
       note:
         res.status === 'no-text-layer-detected'
           ? 'Scanned PDF / no text layer detected — OCR review needed.'
           : res.status === 'needs-extraction-review'
           ? 'PDF could not be parsed cleanly — needs review.'
+          : res.pageCount
+          ? `Extracted ${res.pageCount} PDF page(s) with [p.N] citation anchors.`
           : undefined,
     };
   }
@@ -478,6 +555,7 @@ export async function processFolderOrFiles(
   opts: {
     archivePassword?: string; // ephemeral in-memory only; never stored, never logged
     onProgress?: (current: number, total: number, label: string) => void;
+    onFileProgress?: (percent: number, label: string) => void;
     shouldPause?: () => boolean;
     shouldCancel?: () => boolean;
   } = {}
@@ -506,26 +584,75 @@ export async function processFolderOrFiles(
     const ext = (fileName.split('.').pop() || '').toLowerCase();
 
     if (ext === '7z') {
-      // Modular decoder check — never bloat the main HTML by embedding a massive 7z WASM binary.
-      let externalDecoderAvailable = false;
-      try {
-        const res = await fetch('/decoders/7z-wasm/7z.js', { method: 'HEAD', cache: 'no-store' });
-        externalDecoderAvailable = res.ok;
-      } catch {
-        externalDecoderAvailable = false;
+      const decoderAvailable = await is7zDecoderAvailable();
+      if (!decoderAvailable) {
+        items.push({
+          relativePath: relPath,
+          fileName,
+          size,
+          status: 'needs_decoder',
+          extractionStatus: 'needs-extraction-review',
+          message:
+            '7-Zip WASM decoder (/decoders/7z-wasm/7zz.wasm) was not detected. Please ensure decoder assets are present or extract the .7z archive to a folder before importing.',
+        });
+        unsupported++;
+        return;
       }
-      items.push({
-        relativePath: relPath,
-        fileName,
-        size,
-        status: 'needs_decoder',
-        extractionStatus: 'needs-extraction-review',
-        message: externalDecoderAvailable
-          ? 'External 7z decoder detected; password-gated worker extraction is queued. Password was cleared from memory after check.'
-          : 'Encrypted .7z archive detected (kept safely intact). To keep the main app lean without bloating the HTML, the optional external 7z WASM decoder (/decoders/7z-wasm/7z.js) is not packaged yet. Please extract to a folder or .zip and import that folder — no passwords were saved or transmitted.',
-      });
-      unsupported++;
-      return;
+
+      try {
+        opts.onProgress?.(
+          imported + unsupported + duplicates + failed,
+          Math.max(1, fileList.length),
+          `Decrypting & extracting "${fileName}"...`
+        );
+        const buf = await getBytes();
+        const decodeRes = await extract7zArchive(buf, fileName, opts.archivePassword);
+
+        if (!decodeRes.success) {
+          if (decodeRes.needsPassword) {
+            items.push({
+              relativePath: relPath,
+              fileName,
+              size,
+              status: 'needs_decoder',
+              extractionStatus: 'needs-extraction-review',
+              message:
+                decodeRes.error ||
+                `Archive "${fileName}" is password-protected or requires a different password.`,
+            });
+            needsReview++;
+          } else {
+            items.push({
+              relativePath: relPath,
+              fileName,
+              size,
+              status: 'failed',
+              message: decodeRes.error || `Could not extract 7z archive "${fileName}".`,
+            });
+            failed++;
+          }
+          return;
+        }
+
+        // Successfully extracted! Process every extracted file recursively
+        for (const arcFile of decodeRes.files) {
+          await waitWhilePaused();
+          if (opts.shouldCancel?.()) return;
+          const innerRel = `${relPath}/${arcFile.relativePath}`;
+          await handleEntry(arcFile.name, innerRel, arcFile.size, async () => arcFile.buffer);
+        }
+        return;
+      } catch (err: any) {
+        items.push({
+          relativePath: relPath,
+          fileName,
+          size,
+          status: 'failed',
+          message: `Failed to unpack .7z archive "${fileName}": ${err?.message || 'unknown decoder error'}`,
+        });
+        failed++;
+        return;
+      }
     }
 
     if (ext === 'zip') {
@@ -614,6 +741,7 @@ export async function processFolderOrFiles(
         pubKey: computePubKey({ url: pathKey, title: fileName, date: '' }),
         ingestedAt: new Date().toISOString(),
         extracted: false,
+        pageCount: extracted.pageCount,
       };
 
       seenKeys.add(normTitleKey);
@@ -648,7 +776,17 @@ export async function processFolderOrFiles(
     const f = fileList[i];
     const rel = (f as any).webkitRelativePath || f.name;
     opts.onProgress?.(i + 1, fileList.length, rel);
-    await handleEntry(f.name, rel, f.size, () => f.arrayBuffer());
+    await handleEntry(f.name, rel, f.size, () =>
+      readFileInChunksAsArrayBuffer(f, {
+        shouldCancel: opts.shouldCancel,
+        onProgress: (p) => {
+          opts.onFileProgress?.(
+            p.percent,
+            `Reading ${f.name} (${p.percent}% · ${formatBytes(p.loadedBytes)} / ${formatBytes(p.totalBytes)})`
+          );
+        },
+      })
+    );
   }
 
   return {

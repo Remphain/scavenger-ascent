@@ -22,6 +22,7 @@ export interface SadcSubjectEntry {
 }
 
 export type SadcGradeKey =
+  | 'grade_r'
   | 'grade_1'
   | 'grade_2'
   | 'grade_3'
@@ -54,6 +55,7 @@ export interface SadcCountryCurriculum {
 }
 
 export const ALL_SADC_GRADES: SadcGradeKey[] = [
+  'grade_r',
   'grade_1',
   'grade_2',
   'grade_3',
@@ -75,7 +77,15 @@ export const PHASE_TO_GRADES: Record<SchoolPhaseKey, SadcGradeKey[]> = {
   grade_10_12: ['grade_10', 'grade_11', 'grade_12'],
 };
 
+export function getCountryPhaseGrades(countryCode: string, phase: SchoolPhaseKey): SadcGradeKey[] {
+  if (countryCode === 'ZA' && phase === 'grade_1_3') {
+    return ['grade_r', 'grade_1', 'grade_2', 'grade_3'];
+  }
+  return PHASE_TO_GRADES[phase];
+}
+
 export const GRADE_TO_PHASE: Record<SadcGradeKey, SchoolPhaseKey> = {
+  grade_r: 'grade_1_3',
   grade_1: 'grade_1_3',
   grade_2: 'grade_1_3',
   grade_3: 'grade_1_3',
@@ -95,6 +105,7 @@ export function isSadcGradeKey(key: string): key is SadcGradeKey {
 }
 
 export function getGradeNumber(key: string): number | null {
+  if (key === 'grade_r') return 0;
   const m = /^grade_(\d{1,2})$/.exec(key);
   if (!m) return null;
   const n = Number(m[1]);
@@ -102,7 +113,9 @@ export function getGradeNumber(key: string): number | null {
 }
 
 export function getGradeDisplayLabel(country: SadcCountryCurriculum, grade: SadcGradeKey): string {
-  return country.gradeLabels?.[grade] || `Grade ${getGradeNumber(grade) ?? ''}`.trim();
+  if (country.gradeLabels?.[grade]) return country.gradeLabels[grade];
+  if (grade === 'grade_r') return 'Grade R';
+  return `Grade ${getGradeNumber(grade) ?? ''}`.trim();
 }
 
 export interface AnnualSubjectHours {
@@ -150,7 +163,12 @@ export function getAnnualSubjectHours(
 
   let annualHours: number;
   if (gNum <= 3) {
-    if (isHomeLang) annualHours = gNum === 3 ? 320 : 280;
+    if (gNum === 0) {
+      if (isHomeLang) annualHours = 400;
+      else if (isMaths) annualHours = 280;
+      else if (isLife) annualHours = 240;
+      else annualHours = 120;
+    } else if (isHomeLang) annualHours = gNum === 3 ? 320 : 280;
     else if (isAdditionalLang) annualHours = gNum === 1 ? 80 : gNum === 2 ? 100 : 120;
     else if (isMaths) annualHours = 280;
     else if (isLife) annualHours = gNum === 3 ? 280 : 240;
@@ -217,34 +235,37 @@ export const SADC_COUNTRIES: SadcCountryCurriculum[] = [
     instructionLanguages: '12 Official Languages (incl. South African Sign Language) · English / Afrikaans',
     exitQualification: 'National Senior Certificate (NSC / Matric)',
     phaseLabels: {
-      grade_1_3: 'Foundation Phase (Grades 1–3)',
+      grade_1_3: 'Foundation Phase (Grades R–3)',
       grade_4_6: 'Intermediate Phase (Grades 4–6)',
       grade_7_9: 'Senior Phase (Grades 7–9)',
       grade_10_12: 'FET Phase (Grades 10–12 · Matric)',
     },
     phaseSubtitles: {
-      grade_1_3: 'Home Language, First Additional Language, Mathematics & Life Skills',
-      grade_4_6: 'NS & Tech, Social Sciences, Life Skills, Mathematics & Languages',
-      grade_7_9: 'EMS, Natural Sciences, Technology, Creative Arts & Languages',
-      grade_10_12: 'NSC Matric electives preparing for TVET, college & university admission',
+      grade_1_3: 'Home Language, First Additional Language (Gr 1–3), Mathematics & Life Skills',
+      grade_4_6: 'Home/FAL/SAL Languages, Mathematics, NS & Tech, Social Sciences & Life Skills',
+      grade_7_9: 'Languages (HL/FAL/SAL), Mathematics, NS, SS, EMS, Technology, Creative Arts & LO',
+      grade_10_12: 'NSC Matric subjects across Languages (HL/FAL/SAL) & all CAPS elective streams',
     },
     subjectsByPhase: {
       grade_1_3: [
-        s('Home Language (isiZulu / isiXhosa / Afrikaans / English / Sepedi / Setswana / Sesotho / Xitsonga / siSwati / Tshivenda / isiNdebele / SASL)', 'Language', 'Phonics, early reading, handwriting, signing, listening and speaking in the learner’s home language.'),
-        s('First Additional Language (English / Afrikaans)', 'Language', 'Everyday vocabulary, oral comprehension, and foundational sentence building.'),
+        s('Home Language (12 Official Languages incl. SASL)', 'Language', 'Emergent literacy, phonics, shared reading, handwriting/signing, listening and speaking in the learner’s home language.'),
+        s('First Additional Language (12 Official Languages)', 'Language', 'Introduced formally from Grade 1: everyday oral vocabulary, phonics transfer, shared reading, and simple sentence writing.'),
         s('Mathematics', 'Core', 'Number sense, patterns, basic operations, space & shape, measurement, and data handling.'),
         s('Life Skills', 'Life & Heritage', 'Beginning knowledge, personal & social wellbeing, creative arts, and physical education.'),
       ],
       grade_4_6: [
-        s('Home Language', 'Language', 'Structured reading comprehension, narrative writing, grammar, and oral presentations.'),
-        s('First Additional Language', 'Language', 'Functional reading, guided writing, vocabulary growth, and language conventions.'),
+        s('Home Language (12 Official Languages)', 'Language', 'Structured reading comprehension, narrative & transactional writing, grammar, and oral presentations.'),
+        s('First Additional Language (12 Official Languages)', 'Language', 'Functional reading, guided writing, vocabulary growth, and language conventions.'),
+        s('Second Additional Language (Optional Enrichment)', 'Language', 'Oral fluency, greetings, short dialogues, and introductory literacy in a second additional SA language.'),
         s('Mathematics', 'Core', 'Fractions, decimals, multiplication/division, 2D/3D shapes, perimeter, area, and graphs.'),
         s('Natural Sciences and Technology', 'STEM', 'Life & living, matter & materials, energy & change, planet Earth, and simple design tasks.'),
         s('Social Sciences (History & Geography)', 'Humanities', 'Map skills, South African history, leadership, trade routes, and physical landscapes.'),
         s('Life Skills', 'Life & Heritage', 'Personal wellbeing, citizenship, visual/performing arts, and physical fitness.'),
       ],
       grade_7_9: [
-        s('Home Language & First Additional Language', 'Language', 'Literary analysis, transactional writing, persuasion, and oral debate.'),
+        s('Home Language (12 Official Languages)', 'Language', 'Literary analysis, extended writing, rhetoric, grammar structures, and prepared speeches.'),
+        s('First Additional Language (12 Official Languages)', 'Language', 'Comprehension, summary, transactional writing, literature, and language in context.'),
+        s('Second Additional Language (Optional)', 'Language', 'Conversational fluency, functional reading, and cultural comprehension in an additional official language.'),
         s('Mathematics', 'Core', 'Integers, algebraic expressions, linear equations, geometry, ratios, and probability.'),
         s('Natural Sciences', 'STEM', 'Atoms & reactions, ecosystems, electricity, forces, and the solar system.'),
         s('Social Sciences (History & Geography)', 'Humanities', 'Industrialisation, apartheid & democracy, resource use, climate, and development.'),
@@ -254,19 +275,29 @@ export const SADC_COUNTRIES: SadcCountryCurriculum[] = [
         s('Life Orientation', 'Life & Heritage', 'Study skills, career choices, constitutional rights, health, and physical education.'),
       ],
       grade_10_12: [
+        s('Home Language (12 Official Languages)', 'Language', 'Compulsory NSC language: poetry, novel/drama, critical language awareness, essay & transactional writing.'),
+        s('First Additional Language (12 Official Languages)', 'Language', 'Compulsory NSC second language: comprehension, summary, literature, and language editing.'),
+        s('Second Additional Language (NSC Elective)', 'Language', 'Optional third language developing communicative fluency, reading comprehension, and literature appreciation.'),
         s('Mathematics', 'STEM', 'Functions, trigonometry, calculus, Euclidean & analytical geometry, and probability.'),
         s('Mathematical Literacy', 'Core', 'Applied personal finance, taxation, measurement, maps, and real-world data reasoning.'),
+        s('Technical Mathematics', 'STEM', 'Applied algebra, trigonometry, calculus, and engineering geometry for technical schools.'),
         s('Physical Sciences', 'STEM', 'Mechanics, waves, electricity, magnetism, chemical equilibrium, and organic chemistry.'),
+        s('Technical Sciences', 'STEM', 'Applied mechanics, electricity, heat, materials, and industrial chemistry for technical pathways.'),
         s('Life Sciences', 'STEM', 'DNA & genetics, human physiology, evolution, homeostasis, and environmental studies.'),
+        s('Marine Sciences', 'STEM', 'Oceanography, marine biology, coastal ecology, and human impacts on South African oceans.'),
         s('Accounting', 'Commerce', 'Financial statements, VAT, cash-flow, inventory valuation, companies, and auditing ethics.'),
         s('Business Studies', 'Commerce', 'Business environments, corporate social responsibility, governance, and marketing.'),
         s('Economics', 'Commerce', 'Macroeconomics, microeconomics, inflation, fiscal/monetary policy, and international trade.'),
         s('History', 'Humanities', 'Cold War, Civil Rights, South African resistance, democracy, and source evaluation.'),
         s('Geography', 'Humanities', 'Climatology, geomorphology, settlement, GIS, and South African economic geography.'),
+        s('Religion Studies', 'Humanities', 'Comparative world & African religions, sacred texts, ethics, and interfaith dialogue.'),
         s('Computer Applications Technology (CAT) / IT', 'STEM', 'Spreadsheets, databases, digital citizenship, algorithms, and software development.'),
         s('Engineering Graphics and Design (EGD)', 'Technical / Practical', 'Orthographic projection, civil/mechanical CAD drawings, and architectural design.'),
+        s('Civil / Electrical / Mechanical Technology', 'Technical / Practical', 'Applied engineering systems, workshop safety, diagnostics, and technical construction.'),
         s('Tourism', 'Commerce', 'SADC destinations, hospitality, foreign exchange, sustainable tourism, and itineraries.'),
-        s('Agricultural Sciences', 'Technical / Practical', 'Soil science, animal nutrition, genetics, agribusiness, and sustainable farming.'),
+        s('Hospitality Studies & Consumer Studies', 'Technical / Practical', 'Nutrition, food production, consumer rights, hospitality operations, and entrepreneurship.'),
+        s('Agricultural Sciences / Management / Tech', 'Technical / Practical', 'Soil science, animal nutrition, genetics, agribusiness, and sustainable farming.'),
+        s('Creative Arts (Visual Arts / Music / Drama / Dance / Design)', 'Humanities', 'Practical studio performance, art history, theory, composition, and design process.'),
         s('Life Orientation', 'Life & Heritage', 'Compulsory NSC subject covering career pathways, democracy, ethics, and wellbeing.'),
         s('Sport Business Management (Enrichment Track)', 'Commerce', 'Optional bridge pathway connecting matric Commerce & Life Orientation into university Sport Business (not a standalone DBE NSC exam subject).'),
       ],
@@ -1081,6 +1112,7 @@ export const SADC_COUNTRIES: SadcCountryCurriculum[] = [
 ];
 
 const gradeLabels: Record<SadcGradeKey, string> = {
+  grade_r: 'Grade R',
   grade_1: 'Grade 1',
   grade_2: 'Grade 2',
   grade_3: 'Grade 3',
@@ -1096,6 +1128,7 @@ const gradeLabels: Record<SadcGradeKey, string> = {
 };
 
 const defaultGradeHours: Record<SadcGradeKey, number> = {
+  grade_r: 920,
   grade_1: 920,
   grade_2: 960,
   grade_3: 1000,
@@ -1112,7 +1145,12 @@ const defaultGradeHours: Record<SadcGradeKey, number> = {
 
 for (const c of SADC_COUNTRIES) {
   c.gradeLabels = gradeLabels;
+  const gradeRSubjects =
+    c.code === 'ZA'
+      ? c.subjectsByPhase.grade_1_3.filter((subj) => !subj.name.toLowerCase().includes('first additional'))
+      : c.subjectsByPhase.grade_1_3;
   c.subjectsByGrade = {
+    grade_r: gradeRSubjects,
     grade_1: c.subjectsByPhase.grade_1_3,
     grade_2: c.subjectsByPhase.grade_1_3,
     grade_3: c.subjectsByPhase.grade_1_3,

@@ -255,7 +255,11 @@ export function validateExtractionCandidate(
   if (GENERIC_ENDPOINTS.has(f) || GENERIC_ENDPOINTS.has(t)) {
     return { valid: false, reason: 'endpoint is a generic category rather than a named entity' };
   }
-  if (/\b(should|could|might|may|would|recommend|suggest|propose)\b/.test(q)) {
+  const qWithoutMayDates = q.replace(
+    /\b\d{1,2}\s+may\b|\bmay\s+\d{1,4}\b|\b(?:in|during|of|on|early|late|mid|since|until|before|after)\s+may\b/g,
+    'month'
+  );
+  if (/\b(should|could|might|may|would|recommend|suggest|propose)\b/.test(qWithoutMayDates)) {
     return {
       valid: false,
       reason: 'quotation states a recommendation or hypothetical rather than a documented fact',
@@ -271,7 +275,8 @@ export function validateExtractionCandidate(
   return { valid: true };
 }
 
-export function isSafeHttpUrl(raw: string): boolean {
+export function isSafeHttpUrl(raw?: string | null): raw is string {
+  if (!raw) return false;
   try {
     const u = new URL(raw);
     return u.protocol === 'http:' || u.protocol === 'https:';
@@ -573,3 +578,61 @@ export function classifyOriginClusters(docs: SourceDoc[]): number {
   return clusters.length;
 }
 
+export function canShowClaimGrade(edge: Pick<Edge, 'competingStory'>): boolean {
+  return Boolean(edge.competingStory && edge.competingStory.trim().length > 0);
+}
+
+export function canMarkClaimSupported(
+  edge: Pick<Edge, 'src' | 'contra' | 'competingStory'>
+): { allowed: boolean; reason?: string } {
+  const uniqueOrigins = distinctPublications(edge.src || []).size;
+  if (uniqueOrigins < 2) {
+    return {
+      allowed: false,
+      reason: `Requires at least 2 independent publication origins (found ${uniqueOrigins}). Duplicate copies count as one origin.`,
+    };
+  }
+  if (!canShowClaimGrade(edge)) {
+    return {
+      allowed: false,
+      reason: 'A competing story / alternative explanation must be written before marking a claim Supported.',
+    };
+  }
+  if ((edge.contra || []).some((c) => c.status === 'unreviewed')) {
+    return {
+      allowed: false,
+      reason: 'Unreviewed counter-evidence remains. Adjudicate every counter-record before approving.',
+    };
+  }
+  if ((edge.contra || []).some((c) => c.status === 'contradicts')) {
+    return {
+      allowed: false,
+      reason: 'Active contradicting counter-evidence prevents marking this claim Supported.',
+    };
+  }
+  return { allowed: true };
+}
+
+export function findQuotePageNumber(sourceText: string, quote: string): number | undefined {
+  const raw = String(sourceText || '');
+  const cleanQuote = String(quote || '').trim();
+  if (!raw || cleanQuote.length < 12) return undefined;
+
+  // Locate direct substring or prefix inside sourceText
+  let idx = raw.indexOf(cleanQuote);
+  if (idx < 0) {
+    const nRaw = norm(raw);
+    const nQuote = norm(cleanQuote).slice(0, 64);
+    if (!nQuote) return undefined;
+    const nIdx = nRaw.indexOf(nQuote);
+    if (nIdx < 0) return undefined;
+    // Approximate character ratio back into raw text
+    idx = Math.floor((nIdx / Math.max(1, nRaw.length)) * raw.length);
+  }
+
+  const before = raw.slice(0, idx + Math.min(40, cleanQuote.length));
+  const markers = [...before.matchAll(/\[(?:p\.?\s*|Page\s+)(\d+)\]/gi)];
+  if (!markers.length) return undefined;
+  const last = Number(markers[markers.length - 1][1]);
+  return Number.isFinite(last) && last > 0 ? last : undefined;
+}

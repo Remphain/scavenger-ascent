@@ -19,7 +19,23 @@ import {
   runAutomatedIngestionApi,
   runStatisticalNlpApi,
 } from './api.ts';
-import { computeGrade, computePubKey, norm, uid } from './scav.ts';
+import { computeGrade, computePubKey, findQuotePageNumber, norm, uid } from './scav.ts';
+import {
+  detectSqueezeThroughTriggers,
+  generateAdversarialRebuttalQueries,
+  runSqueezeThroughInvestigation,
+} from './squeezeThroughEngine.ts';
+import { observeHostEvent } from './selfImprovementGraph.ts';
+import {
+  DEFAULT_EXECUTION_BUDGET,
+  evaluateTrajectory,
+  recordTaskExperience,
+  retrieveRelevantExperiences,
+  saveTrajectory,
+  type IntelligenceServiceId,
+  type TaskTrajectory,
+  type TrajectoryStep,
+} from './cognitiveArchitecture.ts';
 
 export interface OrchestratorControls {
   isPaused: () => boolean;
@@ -160,6 +176,7 @@ function applyDocExtraction(
         quote: cand.quote,
         text: doc.text,
         date: doc.date || '',
+        pageNumber: findQuotePageNumber(doc.text, cand.quote),
       });
     }
     existing.conf = Math.max(existing.conf, Math.min(1, Number(cand.confidence) || 0));
@@ -275,6 +292,44 @@ export async function executeOrchestrationLoop(
     controls.onProgressCase(working.id, () => working);
   };
 
+  const trajectoryStartedAt = new Date().toISOString();
+  const trajectorySteps: TrajectoryStep[] = [];
+  const workflowKind = working.workflowKind || 'research';
+  const promptText = working.orchestration.originalQuestion || working.question || working.title;
+  const retrievedMatches = retrieveRelevantExperiences(promptText, workflowKind, 3);
+  const recordStep = (
+    serviceId: IntelligenceServiceId,
+    action: string,
+    stageLabel: string,
+    durationMs: number,
+    docDelta: number,
+    edgeDelta: number,
+    contradictionDelta: number,
+    status: TrajectoryStep['status'] = 'ok',
+    error?: string
+  ) => {
+    trajectorySteps.push({
+      id: `tstep_${uid()}`,
+      serviceId,
+      action,
+      stageLabel,
+      depth: 1,
+      durationMs,
+      docDelta,
+      edgeDelta,
+      contradictionDelta,
+      status,
+      error,
+      at: new Date().toISOString(),
+    });
+  };
+
+  const matchedSummary = retrievedMatches.length
+    ? `Memory retrieved ${retrievedMatches.length} prior experience(s): ${retrievedMatches
+        .map((m) => `${m.entry.taskSummary.slice(0, 42)} [${m.trustLabel}]`)
+        .join('; ')}.`
+    : 'Memory checked: no prior matching experience entries yet.';
+
   commit({
     ...working,
     orchestration: {
@@ -282,6 +337,10 @@ export async function executeOrchestrationLoop(
       status: 'running',
       error: null,
       updatedAt: new Date().toISOString(),
+      history: [
+        ...working.orchestration.history,
+        { at: new Date().toISOString(), stage: 'memory_attention', message: matchedSummary },
+      ],
     },
   });
 
@@ -289,6 +348,20 @@ export async function executeOrchestrationLoop(
     let continueRefining = true;
 
     while (continueRefining) {
+      if (trajectorySteps.length >= DEFAULT_EXECUTION_BUDGET.maxToolCalls) {
+        recordStep(
+          'corvus',
+          'budget_guard',
+          'Governance',
+          0,
+          0,
+          0,
+          0,
+          'budget_stopped',
+          'Reached JAZ max tool-call budget'
+        );
+        break;
+      }
       const sess = working.orchestration!;
       const gate1 = checkPauseOrCancel(working, controls);
       if (gate1 !== 'ok') return working;
@@ -418,6 +491,17 @@ export async function executeOrchestrationLoop(
             'SCAV 10 verifying claims & quotes across collected sources...'
           ),
         });
+        recordStep(
+          'forager',
+          'sources_discovered',
+          'Processing',
+          0,
+          discoveredSummary.length,
+          0,
+          adapterErrors.length,
+          adapterErrors.length > 0 && discoveredSummary.length === 0 ? 'error' : 'ok',
+          adapterErrors[0]
+        );
       }
 
       if (checkPauseOrCancel(working, controls) !== 'ok') return working;
@@ -478,6 +562,16 @@ export async function executeOrchestrationLoop(
             'ASCENT clustering narratives & checking omissions...'
           ),
         });
+        recordStep(
+          'scav',
+          'claim_extraction',
+          'Processing',
+          0,
+          0,
+          newEdgesCount,
+          0,
+          'ok'
+        );
       }
 
       if (checkPauseOrCancel(working, controls) !== 'ok') return working;
@@ -608,6 +702,16 @@ export async function executeOrchestrationLoop(
             pan.routingMeta
           ),
         });
+        recordStep(
+          'panoptic',
+          'chronology_squeeze',
+          'Feedback',
+          0,
+          0,
+          0,
+          freshKills.length,
+          'ok'
+        );
       }
 
       if (checkPauseOrCancel(working, controls) !== 'ok') return working;
@@ -652,6 +756,153 @@ export async function executeOrchestrationLoop(
       }
 
       commit({ ...working, orchestration: nextSess });
+
+      // 5b. SCAVENGER Squeeze Through Unified Pass + Autonomous Adversarial Rebuttal Loop
+      const sqDetection = detectSqueezeThroughTriggers(working);
+      const sqActivation = working.squeezeAnalysis?.activation;
+      if (sqActivation === 'enabled' || (sqActivation !== 'dismissed' && sqDetection.detected)) {
+        let squeezeAnalysis = runSqueezeThroughInvestigation(working);
+
+        // Autonomous FORAGER counter-evidence & primary-record rebuttal sweep when missing
+        const needsRebuttalSweep =
+          (squeezeAnalysis.counterEvidence.length === 0 ||
+            !working.docs.some((d) => d.category === 'primary_record')) &&
+          working.docs.length < working.orchestration!.maxDocs;
+
+        if (needsRebuttalSweep && checkPauseOrCancel(working, controls) === 'ok') {
+          const rebuttalQueries = generateAdversarialRebuttalQueries(working, squeezeAnalysis);
+          if (rebuttalQueries.length > 0) {
+            commit({
+              ...working,
+              orchestration: {
+                ...working.orchestration!,
+                activeStageLabel:
+                  'Autonomous rebuttal pass: seeking counter-evidence & primary records via FORAGER...',
+              },
+            });
+
+            let rebuttalDocsAdded = 0;
+            for (const rq of rebuttalQueries) {
+              if (checkPauseOrCancel(working, controls) !== 'ok') return working;
+              if (working.docs.length >= working.orchestration!.maxDocs) break;
+              try {
+                const existingKeys = working.docs.map((d) => d.pubKey || computePubKey(d));
+                const res = await runAutomatedIngestionApi({
+                  query: rq,
+                  scope: working.scope,
+                  caseId: working.id,
+                  adapters: ['impartial_news', 'academic', 'primary_records'],
+                  existingDocKeys: existingKeys,
+                });
+                const existingIds = new Set(working.docs.map((d) => d.id));
+                const room = Math.max(0, working.orchestration!.maxDocs - working.docs.length);
+                const freshRebuttalDocs = res.docs
+                  .filter((d) => !existingIds.has(d.id))
+                  .slice(0, Math.min(3, room));
+
+                if (freshRebuttalDocs.length > 0) {
+                  rebuttalDocsAdded += freshRebuttalDocs.length;
+                  commit({
+                    ...working,
+                    docs: [...freshRebuttalDocs, ...working.docs],
+                    searches: [
+                      {
+                        id: uid(),
+                        q: `[Autonomous Rebuttal] ${rq}`,
+                        adapters: res.adaptersRun,
+                        status: res.errors.length === 0 ? 'completed' : 'partial',
+                        count: res.retrievedCount,
+                        dedupedCount: freshRebuttalDocs.length,
+                        errors: res.errors,
+                        at: new Date().toISOString(),
+                      },
+                      ...working.searches,
+                    ],
+                  });
+
+                  for (const rdoc of freshRebuttalDocs) {
+                    if (checkPauseOrCancel(working, controls) !== 'ok') return working;
+                    try {
+                      const ext = await extractDocumentApi(rdoc);
+                      commit(applyDocExtraction(working, rdoc, ext));
+                    } catch {
+                      // Continue cleanly on non-fatal extraction skips
+                    }
+                  }
+                }
+              } catch {
+                // Rebuttal fetch is additive; preserve collected evidence if network fails
+              }
+            }
+
+            squeezeAnalysis = runSqueezeThroughInvestigation(working);
+
+            observeHostEvent({
+              type: squeezeAnalysis.counterEvidence.length > 0 ? 'contradiction' : 'gap',
+              source: 'squeeze_through_autonomy',
+              summary: `Autonomous adversarial rebuttal sweep executed ${rebuttalQueries.length} query(s), ingested ${rebuttalDocsAdded} source(s), and yielded ${squeezeAnalysis.counterEvidence.length} counter-evidence record(s).`,
+              expected: 'At least one independent rebuttal check or primary record check before synthesis',
+              evidence_ref: `case:${working.id}:squeeze_rebuttal`,
+            });
+
+            const rebuttalMsg: IntelligenceExchangeMessage = {
+              id: 'ex_' + uid(),
+              iteration: working.orchestration!.iteration,
+              at: new Date().toISOString(),
+              fromSystem: 'forager',
+              toSystem: 'orchestrator',
+              kind: 'challenge_critique',
+              summary: `Autonomous Rebuttal Sweep: ran ${rebuttalQueries.length} adversarial/primary query(s), added ${rebuttalDocsAdded} source(s), updated counter-evidence count to ${squeezeAnalysis.counterEvidence.length}.`,
+              payload: {
+                findings: rebuttalQueries.map((rq) => `Rebuttal query: ${rq}`),
+                contradictions: squeezeAnalysis.counterEvidence.slice(0, 3).map((c) => c.statement),
+                unresolvedQuestions: squeezeAnalysis.evidenceGaps.slice(0, 3),
+              },
+            };
+            commit({
+              ...working,
+              orchestration: appendExchange(
+                working.orchestration!,
+                rebuttalMsg,
+                'Re-evaluating Squeeze Through hypotheses against autonomous rebuttal findings...'
+              ),
+            });
+          }
+        }
+
+        const sqMsg: IntelligenceExchangeMessage = {
+          id: 'ex_' + uid(),
+          iteration: working.orchestration!.iteration,
+          at: new Date().toISOString(),
+          fromSystem: 'orchestrator',
+          toSystem: 'all',
+          kind: 'chronology_squeeze',
+          summary: `CORVUS · Squeeze Through (${squeezeAnalysis.summary.situationKind}): ${squeezeAnalysis.summary.headline} (${squeezeAnalysis.establishedFacts.length} fact(s), ${squeezeAnalysis.counterEvidence.length} counter item(s)).`,
+          payload: {
+            findings: [
+              squeezeAnalysis.summary.whatHappened,
+              `Beneficiaries: ${squeezeAnalysis.summary.whoBenefited}`,
+              `Access: ${squeezeAnalysis.summary.whoHadAccess}`,
+              `Influence: ${squeezeAnalysis.summary.whatInfluenceIsEvidenced}`,
+              `Unproven: ${squeezeAnalysis.summary.whatRemainsUnproven}`,
+            ],
+            contradictions: squeezeAnalysis.counterEvidence.slice(0, 4).map((c) => c.statement),
+            alternativeExplanations: squeezeAnalysis.alternatives.slice(0, 4),
+            confidenceAssessment: squeezeAnalysis.summary.whatInfluenceIsEvidenced,
+            unresolvedQuestions: squeezeAnalysis.evidenceGaps.slice(0, 4),
+          },
+        };
+        commit({
+          ...working,
+          squeezeAnalysis,
+          orchestration: appendExchange(
+            working.orchestration!,
+            sqMsg,
+            'Squeeze Through assessment synchronized across SCAV, FORAGER, ASCENT, PANOPTIC & CORVUS'
+          ),
+        });
+      }
+
       continueRefining = false;
     }
 
@@ -709,6 +960,51 @@ export async function executeOrchestrationLoop(
       ].slice(0, 500),
     });
 
+    recordStep('corvus', 'consolidate_report', 'Synthesis', 0, 0, 0, 0, 'ok');
+    const completedTraj: TaskTrajectory = {
+      id: `traj_${uid()}`,
+      caseId: working.id,
+      taskPrompt: promptText,
+      workflowKind,
+      startedAt: trajectoryStartedAt,
+      endedAt: finishedAt,
+      status: 'completed',
+      budgetUsed: {
+        steps: trajectorySteps.length,
+        maxSteps: DEFAULT_EXECUTION_BUDGET.maxToolCalls,
+        maxDepthReached: Math.min(2, working.orchestration?.iteration || 1),
+        maxDepthLimit: DEFAULT_EXECUTION_BUDGET.maxDepth,
+        docsCollected: working.docs.length,
+        maxDocsLimit: working.orchestration?.maxDocs || DEFAULT_EXECUTION_BUDGET.maxDocs,
+      },
+      retrievedExperienceIds: retrievedMatches.map((m) => m.entry.id),
+      steps: trajectorySteps,
+    };
+    completedTraj.evaluation = evaluateTrajectory(completedTraj, working);
+    saveTrajectory(completedTraj);
+    recordTaskExperience({
+      taskSummary: promptText,
+      workflowKind,
+      strategyUsed: `Orchestrated ${trajectorySteps.map((s) => s.serviceId).join(' -> ')} (${working.docs.length} docs, ${working.edges.length} claims).`,
+      toolsInvoked: trajectorySteps.map((s) => s.serviceId),
+      outcome: completedTraj.evaluation.passedQualityBar ? 'success' : 'partial',
+      qualityScore: completedTraj.evaluation.overallScore,
+      lessonsLearned: completedTraj.evaluation.recurringFailureFlags.length
+        ? completedTraj.evaluation.recurringFailureFlags
+        : ['Collected multi-service workflow trajectory within budget.'],
+      verified: false,
+      verificationBasis: 'untested_observation',
+    });
+    if (completedTraj.evaluation.recurringFailureFlags.length > 0) {
+      observeHostEvent({
+        type: 'gap',
+        source: 'cognitive_arch:trajectory_eval',
+        summary: `Trajectory ${completedTraj.id} flagged: ${completedTraj.evaluation.recurringFailureFlags.join('; ')}`,
+        expected: 'All quality checks met without failure flags',
+        evidence_ref: `trajectory:${completedTraj.id}`,
+      });
+    }
+
     return working;
   } catch (err: any) {
     if (err?.name === 'AbortError' || controls.isCancelled()) {
@@ -719,6 +1015,27 @@ export async function executeOrchestrationLoop(
         activeStageLabel: 'Investigation cancelled',
       };
       commit({ ...working, orchestration: cancelledSess });
+      const cancelledTraj: TaskTrajectory = {
+        id: `traj_${uid()}`,
+        caseId: working.id,
+        taskPrompt: promptText,
+        workflowKind,
+        startedAt: trajectoryStartedAt,
+        endedAt: new Date().toISOString(),
+        status: 'cancelled',
+        budgetUsed: {
+          steps: trajectorySteps.length,
+          maxSteps: DEFAULT_EXECUTION_BUDGET.maxToolCalls,
+          maxDepthReached: 1,
+          maxDepthLimit: DEFAULT_EXECUTION_BUDGET.maxDepth,
+          docsCollected: working.docs.length,
+          maxDocsLimit: working.orchestration?.maxDocs || DEFAULT_EXECUTION_BUDGET.maxDocs,
+        },
+        retrievedExperienceIds: retrievedMatches.map((m) => m.entry.id),
+        steps: trajectorySteps,
+      };
+      cancelledTraj.evaluation = evaluateTrajectory(cancelledTraj, working);
+      saveTrajectory(cancelledTraj);
       return working;
     }
     const erroredSess: OrchestrationSession = {
@@ -729,6 +1046,49 @@ export async function executeOrchestrationLoop(
       activeStageLabel: 'Stopped on error (can resume)',
     };
     commit({ ...working, orchestration: erroredSess });
+    recordStep(
+      'corvus',
+      'orchestration_error',
+      'Governance',
+      0,
+      0,
+      0,
+      0,
+      'error',
+      err?.message || 'Orchestration failed'
+    );
+    const errTraj: TaskTrajectory = {
+      id: `traj_${uid()}`,
+      caseId: working.id,
+      taskPrompt: promptText,
+      workflowKind,
+      startedAt: trajectoryStartedAt,
+      endedAt: new Date().toISOString(),
+      status: 'error',
+      budgetUsed: {
+        steps: trajectorySteps.length,
+        maxSteps: DEFAULT_EXECUTION_BUDGET.maxToolCalls,
+        maxDepthReached: 1,
+        maxDepthLimit: DEFAULT_EXECUTION_BUDGET.maxDepth,
+        docsCollected: working.docs.length,
+        maxDocsLimit: working.orchestration?.maxDocs || DEFAULT_EXECUTION_BUDGET.maxDocs,
+      },
+      retrievedExperienceIds: retrievedMatches.map((m) => m.entry.id),
+      steps: trajectorySteps,
+    };
+    errTraj.evaluation = evaluateTrajectory(errTraj, working);
+    saveTrajectory(errTraj);
+    recordTaskExperience({
+      taskSummary: promptText,
+      workflowKind,
+      strategyUsed: 'Failed orchestration run prior to synthesis.',
+      toolsInvoked: trajectorySteps.map((s) => s.serviceId),
+      outcome: 'failure',
+      qualityScore: errTraj.evaluation.overallScore,
+      lessonsLearned: [err?.message || 'Execution failed; inspect provider/network logs.'],
+      verified: false,
+      verificationBasis: 'untested_observation',
+    });
     return working;
   }
 }

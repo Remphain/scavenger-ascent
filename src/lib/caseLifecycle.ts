@@ -24,6 +24,47 @@ export function isActiveStatus(status?: InvestigationStatus): boolean {
   return !isArchivedStatus(status);
 }
 
+export interface WorkspaceCounts {
+  total: number;
+  active: number;
+  paused: number;
+  reopened: number;
+  openTotal: number;
+  archived: number;
+  completed: number;
+  archivedOrCompleted: number;
+}
+
+/**
+ * Single source of truth for investigation counts across Archive, Clean Slate,
+ * navigation badges, and status summaries.
+ */
+export function computeWorkspaceCounts(cases: InvestigationCase[]): WorkspaceCounts {
+  let active = 0;
+  let paused = 0;
+  let reopened = 0;
+  let archived = 0;
+  let completed = 0;
+  for (const c of cases) {
+    const st = c.status || 'ACTIVE';
+    if (st === 'PAUSED') paused++;
+    else if (st === 'REOPENED') reopened++;
+    else if (st === 'ARCHIVED') archived++;
+    else if (st === 'COMPLETED') completed++;
+    else active++;
+  }
+  return {
+    total: cases.length,
+    active,
+    paused,
+    reopened,
+    openTotal: active + paused + reopened,
+    archived,
+    completed,
+    archivedOrCompleted: archived + completed,
+  };
+}
+
 export function statusLabel(status?: InvestigationStatus): string {
   switch (status) {
     case 'ACTIVE':
@@ -85,6 +126,9 @@ export function normalizeInvestigationCase(
     question: raw.question || '',
     scope: raw.scope || '',
     status,
+    workflowKind: raw.workflowKind,
+    workflowRationale: raw.workflowRationale,
+    conversation: Array.isArray(raw.conversation) ? raw.conversation : [],
     domainClassifications: Array.isArray(raw.domainClassifications)
       ? raw.domainClassifications
       : [],
@@ -94,6 +138,9 @@ export function normalizeInvestigationCase(
     attachments: Array.isArray(raw.attachments) ? raw.attachments : [],
     hypotheses: Array.isArray(raw.hypotheses) ? raw.hypotheses : [],
     generatedLeads: Array.isArray(raw.generatedLeads) ? raw.generatedLeads : [],
+    proposedRecords: Array.isArray(raw.proposedRecords) ? raw.proposedRecords : [],
+    interviewClues: Array.isArray(raw.interviewClues) ? raw.interviewClues : [],
+    preparation: raw.preparation ?? null,
     caseSettings: raw.caseSettings || {},
     builderArtifacts: Array.isArray(raw.builderArtifacts) ? raw.builderArtifacts : [],
     docs: Array.isArray(raw.docs) ? raw.docs : [],
@@ -108,11 +155,13 @@ export function normalizeInvestigationCase(
     globalInterests: raw.globalInterests ?? null,
     events: Array.isArray(raw.events) ? raw.events : [],
     squeeze: Array.isArray(raw.squeeze) ? raw.squeeze : [],
+    squeezeAnalysis: raw.squeezeAnalysis ?? null,
     panoptic: raw.panoptic,
     killConditions: Array.isArray(raw.killConditions) ? raw.killConditions : [],
     ingestionSchedule: raw.ingestionSchedule,
     witCorrections: Array.isArray(raw.witCorrections) ? raw.witCorrections : [],
     pictures: Array.isArray(raw.pictures) ? raw.pictures : [],
+    reportVisuals: Array.isArray(raw.reportVisuals) ? raw.reportVisuals : [],
     audioSessions: Array.isArray(raw.audioSessions) ? raw.audioSessions : [],
     orchestration: raw.orchestration ?? null,
     createdAt,

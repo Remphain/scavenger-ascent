@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type { AscentSectionKey } from '../types/ascent.ts';
 import type { TabKey } from '../types/investigation.ts';
+import type { ExperienceMode } from '../lib/workspacePrefs.ts';
 import {
   findActiveSectionAndItem,
   LEFT_NAV_SECTIONS,
@@ -28,7 +29,10 @@ interface LeftNavigationProps {
   ascentSection?: AscentSectionKey;
   adreSubTab?: AdreSubTabKey;
   upgradeSubTab?: UpgradeSubTabKey;
+  educationDoor?: 'none' | 'School (Gr 1–12)' | 'University & College' | 'Lifelong Learning';
   archivedCasesCount: number;
+  openCasesCount?: number;
+  educationCount?: number;
   pendingDocsCount: number;
   runtimeMode: 'server' | 'standalone';
   isProbingMode: boolean;
@@ -45,6 +49,9 @@ interface LeftNavigationProps {
   onOpenInspector: () => void;
   onReprobeRuntimeMode: () => void;
   guideProgressText?: string | null;
+  experienceMode: ExperienceMode;
+  onToggleExperienceMode: () => void;
+  hideDesktopRail?: boolean;
 }
 
 export const LeftNavigation: React.FC<LeftNavigationProps> = ({
@@ -53,7 +60,10 @@ export const LeftNavigation: React.FC<LeftNavigationProps> = ({
   ascentSection,
   adreSubTab,
   upgradeSubTab,
+  educationDoor,
   archivedCasesCount,
+  openCasesCount = 0,
+  educationCount = 0,
   pendingDocsCount,
   runtimeMode,
   isProbingMode,
@@ -70,12 +80,16 @@ export const LeftNavigation: React.FC<LeftNavigationProps> = ({
   onOpenInspector,
   onReprobeRuntimeMode,
   guideProgressText,
+  experienceMode,
+  onToggleExperienceMode,
+  hideDesktopRail = false,
 }) => {
   const activeRoute = findActiveSectionAndItem({
     tab: activeTab,
     ascentSection,
     adreSubTab,
     upgradeSubTab,
+    educationDoor,
   });
 
   const [expandedSections, setExpandedSections] = useState<Record<string, boolean>>(() => {
@@ -86,12 +100,26 @@ export const LeftNavigation: React.FC<LeftNavigationProps> = ({
     return initial;
   });
 
-  // Automatically expand the category containing the active route without collapsing others
+  // Automatically expand the category containing the active route on initial load only
   useEffect(() => {
-    setExpandedSections((prev) =>
-      prev[activeRoute.section.id] ? prev : { ...prev, [activeRoute.section.id]: true }
-    );
+    setExpandedSections((prev) => {
+      if (prev[activeRoute.section.id] !== undefined) return prev;
+      return { ...prev, [activeRoute.section.id]: true };
+    });
   }, [activeRoute.section.id]);
+
+  // When switching to Show all tools ('advanced'), expand sections containing additional tools so they appear immediately
+  useEffect(() => {
+    if (experienceMode === 'advanced') {
+      setExpandedSections((prev) => ({
+        ...prev,
+        investigate: true,
+        education: true,
+        tools: true,
+        settings_more: true,
+      }));
+    }
+  }, [experienceMode]);
 
   // Close mobile drawer on Escape
   useEffect(() => {
@@ -104,12 +132,27 @@ export const LeftNavigation: React.FC<LeftNavigationProps> = ({
   }, [mobileOpen, onCloseMobile]);
 
   const toggleSection = (sectionId: string) => {
-    setExpandedSections((prev) => ({ ...prev, [sectionId]: !prev[sectionId] }));
+    setExpandedSections((prev) => {
+      const willExpand = !prev[sectionId];
+      if (willExpand) {
+        setTimeout(() => {
+          const el = document.getElementById(`nav-sec-${sectionId}`);
+          el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 50);
+      }
+      return { ...prev, [sectionId]: willExpand };
+    });
   };
 
   const renderBadgeText = (dest: LeftNavDestination): string | null => {
     if (dest.badgeType === 'archive_count' && archivedCasesCount > 0) {
       return String(archivedCasesCount);
+    }
+    if (dest.badgeType === 'open_count' && openCasesCount > 0) {
+      return String(openCasesCount);
+    }
+    if (dest.badgeType === 'education_count' && educationCount > 0) {
+      return String(educationCount);
     }
     if (dest.badgeType === 'pending_docs' && pendingDocsCount > 0) {
       return String(pendingDocsCount);
@@ -117,9 +160,23 @@ export const LeftNavigation: React.FC<LeftNavigationProps> = ({
     return null;
   };
 
+  const visibleSections = LEFT_NAV_SECTIONS.map((sec) => {
+    const isSimple = experienceMode !== 'advanced';
+    const items = isSimple ? sec.items.filter((it) => it.starter !== false) : sec.items;
+    return { ...sec, items };
+  }).filter((sec) => sec.items.length > 0);
+
+  const hiddenCount =
+    experienceMode !== 'advanced'
+      ? LEFT_NAV_SECTIONS.reduce(
+          (sum, sec) => sum + sec.items.filter((it) => it.starter === false).length,
+          0
+        )
+      : 0;
+
   const renderAccordionBody = (isMobile: boolean) => (
     <div className="space-y-1.5">
-      {LEFT_NAV_SECTIONS.map((section) => {
+      {visibleSections.map((section) => {
         const SectionIcon = section.icon;
         const isSectionActive = activeRoute.section.id === section.id;
         const isExpanded = Boolean(expandedSections[section.id]);
@@ -127,7 +184,7 @@ export const LeftNavigation: React.FC<LeftNavigationProps> = ({
           section.items.find((it) => it.id === section.primaryItemId) || section.items[0];
 
         return (
-          <div key={section.id} className="space-y-0.5">
+          <div key={section.id} id={`nav-sec-${section.id}`} className="space-y-0.5">
             <div
               className={`flex items-center rounded-lg transition-colors ${
                 isSectionActive
@@ -189,6 +246,7 @@ export const LeftNavigation: React.FC<LeftNavigationProps> = ({
                     ascentSection,
                     adreSubTab,
                     upgradeSubTab,
+                    educationDoor,
                   });
                   const badge = renderBadgeText(item);
                   return (
@@ -229,16 +287,59 @@ export const LeftNavigation: React.FC<LeftNavigationProps> = ({
           </div>
         );
       })}
+
+      <div className="pt-2 border-t border-slate-200 dark:border-[#2A2E39] space-y-1">
+        <button
+          type="button"
+          onClick={() => {
+            if (experienceMode !== 'advanced') {
+              setExpandedSections((prev) => ({
+                ...prev,
+                investigate: true,
+                report: true,
+                education: true,
+                tools: true,
+                settings_more: true,
+              }));
+            }
+            onToggleExperienceMode();
+          }}
+          className="w-full px-2.5 py-2 rounded-md text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#2A2E39]/60 hover:text-slate-900 dark:hover:text-white text-left transition-colors min-h-[38px] whitespace-nowrap truncate"
+        >
+          {experienceMode !== 'advanced'
+            ? `Open Advanced Mode (+${hiddenCount} tools)`
+            : 'Return to Simple / Guided'}
+        </button>
+        {experienceMode === 'advanced' && (
+          <button
+            type="button"
+            onClick={() => {
+              const allOpen = visibleSections.every((s) => Boolean(expandedSections[s.id]));
+              const nextState = !allOpen;
+              const next: Record<string, boolean> = {};
+              for (const s of visibleSections) {
+                next[s.id] = nextState;
+              }
+              setExpandedSections(next);
+            }}
+            className="w-full px-2.5 py-1.5 rounded-md text-[11px] font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-[#2A2E39]/60 hover:text-slate-900 dark:hover:text-white text-left transition-colors whitespace-nowrap truncate"
+          >
+            {visibleSections.every((s) => Boolean(expandedSections[s.id]))
+              ? 'Collapse all sections'
+              : 'Expand all sections'}
+          </button>
+        )}
+      </div>
     </div>
   );
 
   return (
     <>
       {/* DESKTOP: Persistent Sticky Left-Side Vertical Navigation */}
-      {sidebarCollapsed ? (
+      {!hideDesktopRail && (sidebarCollapsed ? (
         <aside
           aria-label="Collapsed primary navigation"
-          className="hidden lg:flex flex-col sticky top-14 h-[calc(100vh-3.5rem)] w-[62px] shrink-0 bg-[#FFFFFF] dark:bg-[#1E222D] border-r border-[#E2E8F0] dark:border-[#2A2E39] py-3 items-center justify-between z-20"
+          className="print:hidden hidden lg:flex flex-col sticky top-14 h-[calc(100vh-3.5rem)] w-[62px] shrink-0 bg-[#FFFFFF] dark:bg-[#1E222D] border-r border-[#E2E8F0] dark:border-[#2A2E39] py-3 items-center justify-between z-20"
         >
           <div className="flex flex-col items-center gap-1.5 w-full px-1.5 overflow-y-auto">
             <button
@@ -303,7 +404,7 @@ export const LeftNavigation: React.FC<LeftNavigationProps> = ({
         <aside
           style={{ width: sidebarWidth }}
           aria-label="Primary vertical navigation"
-          className="hidden lg:flex flex-col sticky top-14 h-[calc(100vh-3.5rem)] shrink-0 bg-[#FFFFFF] dark:bg-[#1E222D] border-r border-[#E2E8F0] dark:border-[#2A2E39] relative z-20"
+          className="print:hidden hidden lg:flex flex-col sticky top-14 h-[calc(100vh-3.5rem)] shrink-0 bg-[#FFFFFF] dark:bg-[#1E222D] border-r border-[#E2E8F0] dark:border-[#2A2E39] relative z-20"
         >
           {/* Sidebar Header Utility */}
           <div className="px-3.5 py-2.5 border-b border-[#E2E8F0] dark:border-[#2A2E39] flex items-center justify-between gap-2">
@@ -367,7 +468,7 @@ export const LeftNavigation: React.FC<LeftNavigationProps> = ({
             className="hidden lg:block absolute top-0 right-0 w-1 h-full cursor-col-resize hover:bg-[#2962FF]/40 transition-colors"
           />
         </aside>
-      )}
+      ))}
 
       {/* MOBILE & TABLET (< lg): Persistent Left-Side Slide-In Drawer */}
       {mobileOpen && (
@@ -425,7 +526,7 @@ export const LeftNavigation: React.FC<LeftNavigationProps> = ({
               </button>
             </div>
 
-            <nav className="flex-1 overflow-y-auto p-3 space-y-2" aria-label="Mobile sections">
+            <nav className="flex-1 overflow-y-auto p-3 space-y-2 pb-24" aria-label="Mobile sections">
               {renderAccordionBody(true)}
             </nav>
 

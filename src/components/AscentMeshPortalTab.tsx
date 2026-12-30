@@ -50,11 +50,16 @@ interface LocalFileShare {
   id: string;
   title: string;
   sizeKb: number;
+  mimeType: string;
   sender: string;
   sharedAt: string;
   subnet: string;
-  content?: string;
+  dataUrl?: string;
 }
+
+const LOCAL_MSGS_KEY = 'scav_mesh_local_messages_v2';
+const LOCAL_FILES_KEY = 'scav_mesh_local_files_v2';
+const MESH_CHANNEL_NAME = 'scav_local_mesh_channel_v1';
 
 const STUN_CONFIG: RTCConfiguration = {
   iceServers: [
@@ -103,50 +108,66 @@ export const AscentMeshPortalTab: React.FC = () => {
   const activeDataChannelRef = useRef<RTCDataChannel | null>(null);
 
   // -------------------------------------------------------------
-  // Mode 2: Local Wi-Fi Subnet & Multi-Network Mesh
+  // Mode 2: Local Cross-Tab BroadcastChannel Mesh & File Syndicate
   // -------------------------------------------------------------
   const [currentSubnet, setCurrentSubnet] = useState('192.168.1.x (Home WiFi)');
   const [isBridgeEnabled, setIsBridgeEnabled] = useState(true);
   const [channel, setChannel] = useState('scav-mesh-general');
   const [localMessageInput, setLocalMessageInput] = useState('');
-  const [localMessages, setLocalMessages] = useState<MeshMessage[]>([
+  const [localMessages, setLocalMessages] = useState<MeshMessage[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LOCAL_MSGS_KEY) || 'null');
+      if (Array.isArray(saved) && saved.length > 0) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return [
+      {
+        id: 'm_init',
+        sender: 'Local Channel',
+        text: 'Cross-tab relay active. Open this app in another tab/window on this browser to exchange real live messages and files, or use Tab 1 (WebRTC P2P) across separate devices.',
+        timestamp: new Date().toLocaleTimeString(),
+        hopCount: 0,
+        channel: 'scav-mesh-general',
+        subnet: 'Same-Origin BroadcastChannel',
+      },
+    ];
+  });
+
+  const [peers, setPeers] = useState<MeshPeer[]>(() => [
     {
-      id: 'm1',
-      sender: 'Gateway_Alpha',
-      text: 'Multi-subnet bridge initialized. Alternative Wi-Fi routing active across local network.',
-      timestamp: new Date().toLocaleTimeString(),
-      hopCount: 1,
-      channel: 'scav-mesh-general',
-      subnet: '10.0.0.x (Office LAN)',
-    },
-    {
-      id: 'm2',
-      sender: 'Relay_Node_7',
-      text: 'Bridged broadcast received across SCAV-Mesh-Direct wireless frequency.',
-      timestamp: new Date().toLocaleTimeString(),
-      hopCount: 2,
-      channel: 'scav-mesh-general',
-      subnet: 'SCAV-Mesh-Direct (Ad-Hoc)',
+      id: 'self',
+      name: `${localStorage.getItem('scav_mesh_nodename') || 'This Tab'} (You)`,
+      ip: 'local-tab',
+      subnet: 'Same-Origin BroadcastChannel',
+      rssi: -30,
+      latencyMs: 0,
+      status: 'connected',
+      lastSeen: 'Just now',
     },
   ]);
 
-  const [peers, setPeers] = useState<MeshPeer[]>([
-    { id: 'p1', name: 'Gateway_Alpha', ip: '10.0.0.1', subnet: '10.0.0.x (Office LAN)', rssi: -52, latencyMs: 6, status: 'bridge', lastSeen: 'Just now' },
-    { id: 'p2', name: 'Relay_Node_7', ip: '192.168.1.45', subnet: '192.168.1.x (Home WiFi)', rssi: -65, latencyMs: 14, status: 'routing', lastSeen: '1s ago' },
-    { id: 'p3', name: 'Field_Station_9', ip: '172.16.8.12', subnet: '172.16.8.x (Community Mesh)', rssi: -72, latencyMs: 28, status: 'connected', lastSeen: '5s ago' },
-    { id: 'p4', name: 'Direct_Link_X', ip: '10.42.0.8', subnet: 'SCAV-Mesh-Direct (Ad-Hoc)', rssi: -48, latencyMs: 3, status: 'bridge', lastSeen: 'Just now' },
-  ]);
-
-  const [files, setFiles] = useState<LocalFileShare[]>([
-    { id: 'f1', title: 'SCAVENGER_Offline_Knowledge_Base.json', sizeKb: 1420, sender: 'Gateway_Alpha', sharedAt: '5m ago', subnet: '10.0.0.x (Office LAN)' },
-    { id: 'f2', title: 'Tactical_Field_Map_Encrypted.dat', sizeKb: 3400, sender: 'Direct_Link_X', sharedAt: '12m ago', subnet: 'SCAV-Mesh-Direct (Ad-Hoc)' },
-  ]);
+  const [files, setFiles] = useState<LocalFileShare[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(LOCAL_FILES_KEY) || 'null');
+      if (Array.isArray(saved)) return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  });
   const [newFileTitle, setNewFileTitle] = useState('');
+  const fileUploadInputRef = useRef<HTMLInputElement | null>(null);
+  const broadcastRef = useRef<BroadcastChannel | null>(null);
+  const tabIdRef = useRef<string>(`tab_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`);
 
   // -------------------------------------------------------------
   // Mode 3: Off-Grid Hardware Bridge (LoRa / Serial)
   // -------------------------------------------------------------
   const [serialConnected, setSerialConnected] = useState(false);
+  const [serialTxInput, setSerialTxInput] = useState('');
+  const serialPortRef = useRef<any>(null);
+  const serialReaderRef = useRef<ReadableStreamDefaultReader<Uint8Array> | null>(null);
   const [serialLogs, setSerialLogs] = useState<string[]>([
     '[INIT] Hardware LoRa interface ready. Connect an ESP32/Heltec V3 board via USB OTG.',
     '[INFO] Supported Frequencies: 915 MHz (Americas), 868 MHz (EU/Africa), 433 MHz (Asia).',
@@ -156,6 +177,113 @@ export const AscentMeshPortalTab: React.FC = () => {
   useEffect(() => {
     localStorage.setItem('scav_mesh_nodename', nodeName);
   }, [nodeName]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LOCAL_MSGS_KEY, JSON.stringify(localMessages.slice(0, 120)));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [localMessages]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LOCAL_FILES_KEY, JSON.stringify(files.slice(0, 20)));
+    } catch {
+      // ignore storage quota errors for large files
+    }
+  }, [files]);
+
+  // Real BroadcastChannel peer discovery + message + file relay
+  useEffect(() => {
+    if (typeof BroadcastChannel === 'undefined') return;
+    const bc = new BroadcastChannel(MESH_CHANNEL_NAME);
+    broadcastRef.current = bc;
+    const myId = tabIdRef.current;
+
+    const announcePresence = () => {
+      bc.postMessage({
+        type: 'ping',
+        peer: {
+          id: myId,
+          name: nodeName,
+          ip: 'browser-tab',
+          subnet: currentSubnet,
+          rssi: -40,
+          latencyMs: 1,
+          status: isBridgeEnabled ? 'bridge' : 'connected',
+          sentAt: Date.now(),
+        },
+      });
+    };
+
+    bc.onmessage = (ev) => {
+      const pkt = ev.data;
+      if (!pkt || typeof pkt !== 'object') return;
+      if (pkt.type === 'ping' && pkt.peer && pkt.peer.id !== myId) {
+        const latencyMs = Math.max(0, Date.now() - (pkt.peer.sentAt || Date.now()));
+        setPeers((prev) => {
+          const updated: MeshPeer = {
+            id: pkt.peer.id,
+            name: pkt.peer.name,
+            ip: pkt.peer.ip,
+            subnet: pkt.peer.subnet,
+            rssi: pkt.peer.rssi,
+            latencyMs,
+            status: pkt.peer.status,
+            lastSeen: new Date().toLocaleTimeString(),
+          };
+          const exists = prev.some((p) => p.id === pkt.peer.id);
+          return exists ? prev.map((p) => (p.id === pkt.peer.id ? updated : p)) : [...prev, updated];
+        });
+        bc.postMessage({
+          type: 'pong',
+          peer: {
+            id: myId,
+            name: nodeName,
+            ip: 'browser-tab',
+            subnet: currentSubnet,
+            rssi: -40,
+            latencyMs: 1,
+            status: isBridgeEnabled ? 'bridge' : 'connected',
+            sentAt: Date.now(),
+          },
+        });
+      } else if (pkt.type === 'pong' && pkt.peer && pkt.peer.id !== myId) {
+        const latencyMs = Math.max(0, Date.now() - (pkt.peer.sentAt || Date.now()));
+        setPeers((prev) => {
+          const updated: MeshPeer = {
+            id: pkt.peer.id,
+            name: pkt.peer.name,
+            ip: pkt.peer.ip,
+            subnet: pkt.peer.subnet,
+            rssi: pkt.peer.rssi,
+            latencyMs,
+            status: pkt.peer.status,
+            lastSeen: new Date().toLocaleTimeString(),
+          };
+          const exists = prev.some((p) => p.id === pkt.peer.id);
+          return exists ? prev.map((p) => (p.id === pkt.peer.id ? updated : p)) : [...prev, updated];
+        });
+      } else if (pkt.type === 'chat' && pkt.message) {
+        setLocalMessages((prev) =>
+          prev.some((m) => m.id === pkt.message.id) ? prev : [pkt.message, ...prev]
+        );
+      } else if (pkt.type === 'file' && pkt.file) {
+        setFiles((prev) =>
+          prev.some((f) => f.id === pkt.file.id) ? prev : [pkt.file, ...prev]
+        );
+      }
+    };
+
+    announcePresence();
+    const timer = setInterval(announcePresence, 15000);
+    return () => {
+      clearInterval(timer);
+      bc.close();
+      broadcastRef.current = null;
+    };
+  }, [nodeName, currentSubnet, isBridgeEnabled]);
 
   const notify = (msg: string) => {
     setStatusNotification(msg);
@@ -455,60 +583,150 @@ export const AscentMeshPortalTab: React.FC = () => {
   };
 
   // -------------------------------------------------------------
-  // Mode 2 Handlers: Local Wi-Fi Subnet
+  // Mode 2 Handlers: Real Cross-Tab BroadcastChannel Mesh & Files
   // -------------------------------------------------------------
   const handleSendLocalMessage = (e: React.FormEvent) => {
     e.preventDefault();
     if (!localMessageInput.trim()) return;
     const msg: MeshMessage = {
-      id: `msg_${Date.now()}`,
+      id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       sender: nodeName,
       text: localMessageInput.trim(),
       timestamp: new Date().toLocaleTimeString(),
-      hopCount: isBridgeEnabled ? 2 : 1,
+      hopCount: isBridgeEnabled ? 1 : 0,
       channel,
       subnet: currentSubnet,
     };
     setLocalMessages((prev) => [msg, ...prev]);
+    broadcastRef.current?.postMessage({ type: 'chat', message: msg });
     setLocalMessageInput('');
     notify(
-      isBridgeEnabled
-        ? `Cross-subnet broadcast relayed across alternative Wi-Fi networks (${currentSubnet}).`
-        : `Broadcasted on local subnet (${currentSubnet}).`
+      broadcastRef.current
+        ? `Broadcast sent via local BroadcastChannel (${channel}) and saved on device.`
+        : `Saved locally (${channel}). Open on a browser supporting BroadcastChannel to relay across tabs.`
     );
   };
 
-  const handleShareFile = (e: React.FormEvent) => {
+  const handleAttachAndShareFile = (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const file = fileList[0];
+    if (file.size > 4 * 1024 * 1024) {
+      notify('File exceeds 4 MB browser relay limit. Use Tab 1 (WebRTC P2P) or Library backup for larger files.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+      const item: LocalFileShare = {
+        id: `file_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        title: newFileTitle.trim() || file.name,
+        sizeKb: Math.max(1, Math.round(file.size / 1024)),
+        mimeType: file.type || 'application/octet-stream',
+        sender: nodeName,
+        sharedAt: new Date().toLocaleTimeString(),
+        subnet: currentSubnet,
+        dataUrl,
+      };
+      setFiles((prev) => [item, ...prev]);
+      broadcastRef.current?.postMessage({ type: 'file', file: item });
+      setNewFileTitle('');
+      notify(`Shared real file "${item.title}" (${item.sizeKb} KB) across local tabs.`);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleShareTextPackage = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newFileTitle.trim()) return;
+    const note = newFileTitle.trim();
+    if (!note) {
+      fileUploadInputRef.current?.click();
+      return;
+    }
+    const safeName = note.toLowerCase().replace(/[^a-z0-9._-]+/g, '-').slice(0, 40) || 'mesh-note';
+    const textContent = JSON.stringify(
+      {
+        exportedBy: nodeName,
+        channel,
+        subnet: currentSubnet,
+        sharedAt: new Date().toISOString(),
+        note,
+        recentMessages: localMessages.slice(0, 20),
+      },
+      null,
+      2
+    );
+    const dataUrl = `data:application/json;charset=utf-8,${encodeURIComponent(textContent)}`;
     const item: LocalFileShare = {
-      id: `file_${Date.now()}`,
-      title: newFileTitle.trim(),
-      sizeKb: Math.floor(Math.random() * 2500 + 150),
+      id: `file_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      title: `${safeName}.json`,
+      sizeKb: Math.max(1, Math.round(new Blob([textContent]).size / 1024)),
+      mimeType: 'application/json',
       sender: nodeName,
-      sharedAt: 'Just now',
+      sharedAt: new Date().toLocaleTimeString(),
       subnet: currentSubnet,
+      dataUrl,
     };
     setFiles((prev) => [item, ...prev]);
+    broadcastRef.current?.postMessage({ type: 'file', file: item });
     setNewFileTitle('');
-    notify('File package syndicated to alternative Wi-Fi mesh peers.');
+    notify(`Bundled real JSON package "${item.title}" and broadcast to local tabs.`);
+  };
+
+  const handleDownloadSharedFile = (f: LocalFileShare) => {
+    if (!f.dataUrl) {
+      notify(`"${f.title}" has no stored payload on this tab.`);
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = f.dataUrl;
+    a.download = f.title;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    notify(`Downloaded "${f.title}" (${f.sizeKb} KB).`);
   };
 
   const handleScanPeers = () => {
+    broadcastRef.current?.postMessage({
+      type: 'ping',
+      peer: {
+        id: tabIdRef.current,
+        name: nodeName,
+        ip: 'browser-tab',
+        subnet: currentSubnet,
+        rssi: -40,
+        latencyMs: 0,
+        status: isBridgeEnabled ? 'bridge' : 'connected',
+        sentAt: Date.now(),
+      },
+    });
     setPeers((prev) =>
-      prev.map((p) => ({
-        ...p,
-        latencyMs: Math.max(2, p.latencyMs + Math.floor(Math.random() * 6 - 3)),
-        lastSeen: 'Just now',
-      }))
+      prev.map((p) => (p.id === 'self' ? { ...p, name: `${nodeName} (You)`, lastSeen: 'Just now' } : p))
     );
-    notify('Scanned alternative Wi-Fi networks and bridge relays successfully.');
+    notify('Sent live BroadcastChannel discovery ping to all open browser tabs.');
   };
 
   // -------------------------------------------------------------
-  // Mode 3 Handlers: Hardware LoRa / WebSerial
+  // Mode 3 Handlers: Real Hardware LoRa / Web Serial RX + TX
   // -------------------------------------------------------------
   const handleConnectHardwareSerial = async () => {
+    if (serialConnected && serialPortRef.current) {
+      try {
+        if (serialReaderRef.current) {
+          await serialReaderRef.current.cancel();
+          serialReaderRef.current = null;
+        }
+        await serialPortRef.current.close();
+      } catch {
+        // ignore close errors
+      }
+      serialPortRef.current = null;
+      setSerialConnected(false);
+      setSerialLogs((prev) => [`[INFO] Serial port disconnected cleanly.`, ...prev]);
+      notify('Disconnected from USB Serial radio.');
+      return;
+    }
+
     if (!('serial' in navigator)) {
       setSerialLogs((prev) => [
         `[WARN] Web Serial API not supported in this browser. To use physical USB LoRa boards, use Chrome, Edge, or an OTG cable on Chromium for Android.`,
@@ -520,16 +738,57 @@ export const AscentMeshPortalTab: React.FC = () => {
     try {
       const port = await (navigator as any).serial.requestPort();
       await port.open({ baudRate: 115200 });
+      serialPortRef.current = port;
       setSerialConnected(true);
       setSerialLogs((prev) => [
-        `[SUCCESS] Connected to hardware LoRa board on Serial Port (Baud: 115200).`,
-        `[LORA] Frequency initialized: 915.00 MHz · Bandwidth: 250 kHz · Spreading Factor: 11`,
-        `[MESH] Device joined Meshtastic autonomous radio mesh. Transmitting over the air...`,
+        `[SUCCESS] Opened real USB Serial port at 115200 baud. Listening for incoming packets...`,
         ...prev,
       ]);
       notify('Hardware LoRa device connected over USB/Serial!');
+
+      if (port.readable) {
+        const reader = port.readable.getReader();
+        serialReaderRef.current = reader;
+        const decoder = new TextDecoder();
+        (async () => {
+          try {
+            while (true) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              if (value) {
+                const chunk = decoder.decode(value, { stream: true }).trim();
+                if (chunk) {
+                  setSerialLogs((prev) => [`[RX] ${chunk}`, ...prev].slice(0, 150));
+                }
+              }
+            }
+          } catch (readErr: any) {
+            setSerialLogs((prev) => [`[INFO] Serial stream ended: ${readErr?.message || 'closed'}`, ...prev]);
+          }
+        })();
+      }
     } catch (err: any) {
       setSerialLogs((prev) => [`[CANCEL] Hardware connection aborted or denied: ${err.message}`, ...prev]);
+    }
+  };
+
+  const handleSendSerialPacket = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const payload = serialTxInput.trim();
+    if (!payload) return;
+    if (!serialConnected || !serialPortRef.current?.writable) {
+      notify('Connect a USB Serial radio first before transmitting.');
+      return;
+    }
+    try {
+      const writer = serialPortRef.current.writable.getWriter();
+      const encoder = new TextEncoder();
+      await writer.write(encoder.encode(`${payload}\n`));
+      writer.releaseLock();
+      setSerialLogs((prev) => [`[TX] ${payload}`, ...prev].slice(0, 150));
+      setSerialTxInput('');
+    } catch (err: any) {
+      setSerialLogs((prev) => [`[ERR] TX failed: ${err?.message || 'write error'}`, ...prev]);
     }
   };
 
@@ -846,7 +1105,14 @@ export const AscentMeshPortalTab: React.FC = () => {
       {/* MODE 2: Local Wi-Fi Subnet & Ad-Hoc Bridge                                */}
       {/* ========================================================================= */}
       {activeMode === 'local_wifi' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <div className="space-y-4">
+          <div className="p-3.5 rounded-xl bg-blue-50 dark:bg-blue-950/30 border border-blue-200 dark:border-blue-800 text-xs text-blue-900 dark:text-blue-200 flex items-start gap-2.5">
+            <Activity className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
+            <div>
+              <strong>Live local relay enabled:</strong> Open this app in another tab or window to discover peers, send real messages, and share/download real files (≤4 MB) via BroadcastChannel with local persistence. For separate physical devices over Wi-Fi, use <strong>1. Worldwide P2P Direct Tunnel</strong> or <strong>QR Share</strong>.
+            </div>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="space-y-6 lg:col-span-1">
             <div className="p-5 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-xl space-y-4">
               <h2 className="text-sm font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-2">
@@ -983,17 +1249,35 @@ export const AscentMeshPortalTab: React.FC = () => {
               </div>
             </div>
 
-            {/* Local File Sharing */}
+            {/* Local File Sharing (Real Upload + BroadcastChannel + Blob Download) */}
             <div className="p-5 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-xl space-y-4">
-              <h2 className="text-sm font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-2">
-                <HardDrive className="w-4 h-4 text-amber-600" />
-                Multi-WiFi File Syndicate
-              </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-stone-900 dark:text-zinc-100 flex items-center gap-2">
+                  <HardDrive className="w-4 h-4 text-amber-600" />
+                  Real File &amp; Channel Bundle Syndicate ({files.length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => fileUploadInputRef.current?.click()}
+                  className="px-3 py-1.5 bg-blue-600 text-white rounded-md text-xs font-semibold hover:bg-blue-700"
+                >
+                  Attach File (≤4 MB)
+                </button>
+                <input
+                  ref={fileUploadInputRef}
+                  type="file"
+                  className="hidden"
+                  onChange={(e) => {
+                    handleAttachAndShareFile(e.target.files);
+                    e.target.value = '';
+                  }}
+                />
+              </div>
 
-              <form onSubmit={handleShareFile} className="flex gap-2">
+              <form onSubmit={handleShareTextPackage} className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="Filename or data package to syndicate..."
+                  placeholder="Optional label to bundle recent channel messages as JSON..."
                   value={newFileTitle}
                   onChange={(e) => setNewFileTitle(e.target.value)}
                   className="flex-1 px-3.5 py-2.5 bg-stone-50 dark:bg-zinc-800 border border-stone-300 dark:border-zinc-700 rounded-lg text-xs"
@@ -1003,29 +1287,38 @@ export const AscentMeshPortalTab: React.FC = () => {
                   className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900 rounded-lg text-xs font-semibold hover:opacity-90 shrink-0"
                 >
                   <Share2 className="w-3.5 h-3.5" />
-                  Syndicate
+                  Bundle JSON
                 </button>
               </form>
 
               <div className="space-y-2">
-                {files.map((f) => (
-                  <div key={f.id} className="flex items-center justify-between p-3 bg-stone-50 dark:bg-zinc-800/60 border border-stone-200 dark:border-zinc-700 rounded-lg text-xs">
-                    <div>
-                      <div className="font-medium text-stone-900 dark:text-zinc-100">{f.title}</div>
-                      <div className="text-[10px] text-stone-400">
-                        Shared by {f.sender} ({f.subnet}) · {f.sizeKb} KB · {f.sharedAt}
+                {files.length === 0 ? (
+                  <p className="text-xs text-stone-500 dark:text-zinc-400 py-3">
+                    No files shared yet. Attach any real file (≤4 MB) or bundle the channel history as JSON to share across open browser tabs and download cleanly.
+                  </p>
+                ) : (
+                  files.map((f) => (
+                    <div key={f.id} className="flex items-center justify-between gap-2 p-3 bg-stone-50 dark:bg-zinc-800/60 border border-stone-200 dark:border-zinc-700 rounded-lg text-xs">
+                      <div className="min-w-0">
+                        <div className="font-medium text-stone-900 dark:text-zinc-100 truncate">{f.title}</div>
+                        <div className="text-[10px] text-stone-400">
+                          Shared by {f.sender} ({f.subnet}) · {f.sizeKb} KB · {f.sharedAt}
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadSharedFile(f)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900 rounded-md font-medium hover:opacity-90 shrink-0"
+                      >
+                        <Download className="w-3 h-3" />
+                        Download
+                      </button>
                     </div>
-                    <button
-                      onClick={() => alert(`Downloaded "${f.title}" via local subnet cache.`)}
-                      className="px-3 py-1.5 bg-stone-200 dark:bg-zinc-700 hover:bg-stone-300 dark:hover:bg-zinc-600 rounded-md font-medium text-stone-800 dark:text-zinc-200"
-                    >
-                      Fetch
-                    </button>
-                  </div>
-                ))}
+                  ))
+                )}
               </div>
             </div>
+          </div>
           </div>
         </div>
       )}
@@ -1035,6 +1328,12 @@ export const AscentMeshPortalTab: React.FC = () => {
       {/* ========================================================================= */}
       {activeMode === 'hardware_lora' && (
         <div className="space-y-6">
+          <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div>
+              <strong>Physical USB radio required:</strong> Off-grid LoRa radio only sends real signals when a compatible USB LoRa board (such as Heltec V3 or LilyGO T-Echo) is plugged into Chrome/Edge via Web Serial. Without hardware, this screen acts as a setup blueprint.
+            </div>
+          </div>
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 p-6 bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 rounded-xl space-y-4">
               <div className="flex items-center justify-between">
@@ -1044,16 +1343,37 @@ export const AscentMeshPortalTab: React.FC = () => {
                 </h2>
                 <button
                   onClick={handleConnectHardwareSerial}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold shadow-sm"
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold shadow-sm text-white ${
+                    serialConnected ? 'bg-red-600 hover:bg-red-700' : 'bg-emerald-600 hover:bg-emerald-700'
+                  }`}
                 >
                   <Terminal className="w-4 h-4" />
-                  {serialConnected ? 'Serial Connected' : 'Connect via USB / OTG'}
+                  {serialConnected ? 'Disconnect USB Serial' : 'Connect via USB / OTG'}
                 </button>
               </div>
 
               <p className="text-xs text-stone-600 dark:text-zinc-300 leading-relaxed">
-                Connect a low-cost pocket board (like <strong>Heltec V3</strong>, <strong>LilyGO T-Echo</strong>, or <strong>ESP32 LoRa</strong>) using a standard USB-C cable or OTG adapter on Android. This allows long-range peer-to-peer radio transmission (up to 30+ km) across entire regions with <strong>zero cell towers, zero Wi-Fi, and zero bills forever</strong>.
+                Connect a low-cost pocket board (like <strong>Heltec V3</strong>, <strong>LilyGO T-Echo</strong>, or <strong>ESP32 LoRa</strong>) using a standard USB-C cable or OTG adapter on Android. This streams real serial RX/TX packets over USB at 115200 baud with <strong>zero cell towers and zero bills</strong>.
               </p>
+
+              {/* Real TX Packet Form */}
+              <form onSubmit={handleSendSerialPacket} className="flex gap-2">
+                <input
+                  type="text"
+                  value={serialTxInput}
+                  onChange={(e) => setSerialTxInput(e.target.value)}
+                  placeholder="Type packet / command to transmit over USB Serial..."
+                  className="flex-1 px-3 py-2 bg-stone-50 dark:bg-zinc-800 border border-stone-300 dark:border-zinc-700 rounded-lg text-xs font-mono"
+                />
+                <button
+                  type="submit"
+                  disabled={!serialConnected}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900 rounded-lg text-xs font-semibold disabled:opacity-40"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  Send TX
+                </button>
+              </form>
 
               {/* Live Terminal Output */}
               <div className="p-4 bg-zinc-950 rounded-xl font-mono text-[11px] text-emerald-400 space-y-1.5 max-h-[220px] overflow-y-auto border border-zinc-800">
@@ -1062,7 +1382,7 @@ export const AscentMeshPortalTab: React.FC = () => {
                   <span>STATUS: {serialConnected ? 'ONLINE' : 'STANDBY'}</span>
                 </div>
                 {serialLogs.map((log, idx) => (
-                  <div key={idx} className="leading-tight">{log}</div>
+                  <div key={idx} className="leading-tight break-all">{log}</div>
                 ))}
               </div>
             </div>
