@@ -1,0 +1,8 @@
+{
+  "kind": "capacitor-android-build-kit",
+  "appName": "SCAVENGER",
+  "packageName": "com.scavenger.intelligence",
+  "versionCode": 103,
+  "versionName": "11.5.0",
+  "generatedAt": "2026-12-30T17:25:49.994Z"
+}

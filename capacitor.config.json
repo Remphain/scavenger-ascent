@@ -1,0 +1,10 @@
+{
+  "appId": "com.scavenger.intelligence",
+  "appName": "SCAVENGER",
+  "webDir": "web",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": false
+  }
+}
