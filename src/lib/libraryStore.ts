@@ -1369,7 +1369,7 @@ interface PortableLibraryBackup {
   standaloneEvolution?: Record<string, unknown> | null;
 }
 
-function stripSecretsDeep(value: unknown): unknown {
+export function stripSecretsDeep(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stripSecretsDeep);
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};

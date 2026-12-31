@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
 import { BatteryCharging, ClipboardCheck, Download, FileCode2, Key, Languages, Trash2, Upload, Wrench } from 'lucide-react';
 import { ConnectAiModal } from './ConnectAiModal.tsx';
+import { CloudSyncCard } from './CloudSyncCard.tsx';
 import { getProviderVerificationState, loadUserApiKeys } from '../lib/userAiClient.ts';
 import {
   APP_VERSION,
@@ -254,6 +255,14 @@ export const SettingsHubView: React.FC<SettingsHubViewProps> = ({
         open={connectAiOpen}
         onClose={() => setConnectAiOpen(false)}
         onSavedKeys={() => setUserKeys(loadUserApiKeys())}
+      />
+
+      {/* Account & Cloud Sync */}
+      <CloudSyncCard
+        runtimeMode={runtimeMode}
+        activeCase={activeCase}
+        allCases={allCases}
+        onImportBackup={onImportBackup}
       />
 
       {/* Honest Offline Report */}

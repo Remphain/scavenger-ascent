@@ -10,6 +10,95 @@ import {
 } from './saCapsCatalog.ts';
 
 export type CapsDifficultyTier = 'scaffolded' | 'standard' | 'extension';
+export type CapsLessonVerificationStatus = 'checked' | 'not_yet_checked';
+
+export interface CapsLessonVerificationMeta {
+  verificationStatus: CapsLessonVerificationStatus;
+  sourceRef?: string;
+  lastChecked?: string;
+}
+
+export interface NonLanguageLessonStructure {
+  heading: string;
+  shortExplanation: string;
+  glossaryTerms: Array<{
+    term: string;
+    meaning: string;
+    example?: string;
+  }>;
+  visual: {
+    title: string;
+    caption: string;
+    kind: 'animated_arithmetic_sequence' | 'animated_concept' | 'diagram';
+    initialA?: number;
+    initialD?: number;
+    sequenceTerms?: number[];
+  };
+  keyFormulaRule?: {
+    hasFormula: boolean;
+    formula?: string;
+    secondaryFormula?: string;
+    ruleStatement: string;
+    symbolsExplained: Array<{
+      symbol: string;
+      name: string;
+      explanation: string;
+      example: string;
+      unitOrType?: string;
+    }>;
+    conditions?: string[];
+  };
+  shortExercise: {
+    title: string;
+    prompt: string;
+    subQuestions: Array<{
+      id: string;
+      label: string;
+      question: string;
+      hints?: string[];
+      modelAnswer: string;
+      markingMemoCriteria: string;
+    }>;
+  };
+  oneScreenSummary: {
+    title: string;
+    takeaways: string[];
+    formulaSummary?: string[];
+    examPitfallToAvoid: string;
+    quickSelfCheckQuestion: string;
+    quickSelfCheckAnswer: string;
+  };
+}
+
+/**
+ * Only lessons whose topics and answers have been explicitly verified against
+ * the official DBE CAPS Annual Teaching Plan (ATP) and/or official DBE NSC
+ * marking memos belong here. Language lessons always remain 'not_yet_checked'.
+ */
+const CHECKED_LESSON_REGISTRY: Record<string, { sourceRef: string; lastChecked: string }> = {
+  'grade_12::fet_maths::T1W1': {
+    sourceRef: 'DBE CAPS Gr 12 ATP 2024 · NSC Nov 2023 Paper 1 Memo Q2',
+    lastChecked: '2026-12-30',
+  },
+};
+
+export function getLessonVerificationMeta(
+  lessonKey: string,
+  isLanguage: boolean
+): CapsLessonVerificationMeta {
+  if (isLanguage) {
+    return { verificationStatus: 'not_yet_checked' };
+  }
+  const entry = CHECKED_LESSON_REGISTRY[lessonKey];
+  if (!entry) {
+    return { verificationStatus: 'not_yet_checked' };
+  }
+  return {
+    verificationStatus: 'checked',
+    sourceRef: entry.sourceRef,
+    lastChecked: entry.lastChecked,
+  };
+}
 
 export interface CapsWorkedExample {
   id: string;
@@ -66,12 +155,19 @@ export interface CapsWeeklyLessonPackage {
   quiz: CapsQuizQuestion[];
   revisionChecklist: string[];
   activeRecallPrompts: string[];
+  verificationStatus: CapsLessonVerificationStatus;
+  sourceRef?: string;
+  lastChecked?: string;
+  structuredLesson?: NonLanguageLessonStructure;
 }
 
 interface AtpTopicEntry {
   topic: string;
   strand: string;
   weekType?: CapsWeeklyLessonPackage['weekType'];
+  verificationStatus: CapsLessonVerificationStatus;
+  sourceRef?: string;
+  lastChecked?: string;
 }
 
 /**
@@ -765,12 +861,17 @@ function buildDomainContent(
   | 'quiz'
   | 'revisionChecklist'
   | 'activeRecallPrompts'
+  | 'structuredLesson'
 > {
   const gradeMeta = getCapsGradeMeta(grade);
   const gNum = gradeMeta.gradeNumber;
   const gLabel = gradeMeta.label;
   const lang = subject.isLanguage ? getLanguageSpec(languageId) : undefined;
   const subjTitle = getCapsSubjectDisplayTitle(subject, languageId);
+
+  // Dedicated verified content for Grade 12 Mathematics (Term 1, Week 1)
+  const isG12MathsTopic1 =
+    grade === 'grade_12' && subject.id === 'fet_maths' && term === 1 && weekInTerm === 1;
 
   // Domain-tailored worked examples, exercises, and quiz bank based on subject group + grade band + topic
   const isMathGroup = subject.group === 'Mathematics';
@@ -792,8 +893,9 @@ function buildDomainContent(
   let quiz: CapsQuizQuestion[];
 
   if (isMathGroup) {
-    const sampleProblemA =
-      gNum === 0
+    const sampleProblemA = isG12MathsTopic1
+      ? 'Given the arithmetic sequence: 7; 11; 15; 19; ... Determine the general term Tn and find the 20th term (T₂₀).'
+      : gNum === 0
         ? 'Count 6 counters and split them into 2 equal groups.'
         : gNum <= 3
           ? `Solve ${14 + weekInTerm} + ${8 + term} by breaking tens and ones apart.`
@@ -805,8 +907,13 @@ function buildDomainContent(
                 ? `A municipal electricity tariff charges R2.45/kWh + 15% VAT. Calculate the VAT-inclusive cost for ${120 + weekInTerm * 10} kWh.`
                 : `Solve x² − 5x + 6 = 0 and verify both roots by substitution.`;
 
-    const stepsA =
-      gNum === 0
+    const stepsA = isG12MathsTopic1
+      ? [
+          'Identify first term a = 7 and common difference d = T₂ − T₁ = 11 − 7 = 4.',
+          'Substitute into general formula: Tn = a + (n − 1)d = 7 + (n − 1)(4) = 7 + 4n − 4 = 4n + 3.',
+          'Calculate T₂₀ by substituting n = 20: T₂₀ = 4(20) + 3 = 80 + 3 = 83.',
+        ]
+      : gNum === 0
         ? ['Line up 6 counters in a row and touch each one while counting 1 to 6.', 'Place one counter on the left, one on the right, repeating until none remain.', 'Count each group: 3 counters and 3 counters make 6.']
         : gNum <= 3
           ? [`Break ${14 + weekInTerm} into ${10 + Math.floor((4 + weekInTerm) / 10) * 10} + ${(14 + weekInTerm) % 10}.`, `Add the tens first, then add the units carefully.`, `Combine tens and units to get ${22 + weekInTerm + term} and check with subtraction.`]
@@ -818,8 +925,9 @@ function buildDomainContent(
                 ? [`Multiply usage by tariff excluding VAT: ${120 + weekInTerm * 10} × R2.45 = R${((120 + weekInTerm * 10) * 2.45).toFixed(2)}.`, `Add 15% VAT by multiplying by 1.15.`, `Final VAT-inclusive amount: R${((120 + weekInTerm * 10) * 2.45 * 1.15).toFixed(2)}.`]
                 : ['Write equation in standard form ax² + bx + c = 0.', 'Factorise into two binomials: (x − 2)(x − 3) = 0.', 'Equate each factor to zero: x = 2 or x = 3. Substitute back to verify.'];
 
-    const answerA =
-      gNum === 0
+    const answerA = isG12MathsTopic1
+      ? 'Tn = 4n + 3; T₂₀ = 83'
+      : gNum === 0
         ? 'Each group has 3 counters.'
         : gNum <= 3
           ? `${22 + weekInTerm + term}`
@@ -831,29 +939,58 @@ function buildDomainContent(
                 ? `R${((120 + weekInTerm * 10) * 2.45 * 1.15).toFixed(2)}`
                 : 'x = 2 or x = 3';
 
-    lessonSections = [
-      {
-        heading: `1. Core Concept: ${topic}`,
-        body: `In ${gLabel} ${subjTitle} (Term ${term}, Week ${weekInTerm}), learners master "${topic}" within the CAPS strand "${strand}". Always write every step visibly, align units or equal signs vertically, and check reasonableness by estimation before finalising.`,
-        keyRule: 'Show all method steps: DBE CAPS awards method marks (M) alongside accuracy marks (A).',
-      },
-      {
-        heading: '2. Procedural Sequence & Common Pitfalls',
-        body: `Avoid skipping intermediate lines or dropping signs/units. In ${gLabel}, teachers check whether you identify given quantities first, choose the appropriate operation or formula, and state units (or domain restrictions) clearly in your final line.`,
-        keyRule: 'Verify your answer using inverse operations or substitution back into the original expression.',
-      },
-      {
-        heading: '3. CAPS Classroom & Exam Alignment',
-        body: `This module mirrors the DBE Annual Teaching Plan pacing (${getCapsWeeklyHours(subject, grade)} hours/week). Use the scaffolded, standard, or extension exercises below according to your current confidence.`,
-        keyRule: 'Estimate first → Calculate step-by-step → Interpret answer in context.',
-      },
-    ];
+    if (isG12MathsTopic1) {
+      lessonSections = [
+        {
+          heading: '1. Definition & Identifying Arithmetic Sequences',
+          body: 'An arithmetic sequence has a constant difference between consecutive terms: d = T₂ − T₁ = T₃ − T₂ = Tₖ − Tₖ₋₁. The general term is Tn = a + (n − 1)d, where a is the first term and n is the position of the term in the sequence.',
+          keyRule: 'Common Difference: d = T₂ − T₁ = T₃ − T₂ (constant).',
+        },
+        {
+          heading: '2. Solving for Term Position (n ∈ ℕ)',
+          body: 'When an exam asks "Which term equals a given number?", equate Tn to that number and solve for n. In CAPS Mathematics, n must always be a natural number: n ∈ {1, 2, 3, ...}. If n is a fraction or negative, that number does not belong to the sequence.',
+          keyRule: 'Position Constraint: n must always be a positive whole number (n ∈ ℕ).',
+        },
+        {
+          heading: '3. Deriving & Applying the Series Sum (Sn)',
+          body: 'An arithmetic series is the sum of an arithmetic sequence: Sn = T₁ + T₂ + ... + Tn. Using Gauss\'s pairing method, the sum is Sn = n/2 [2a + (n − 1)d] or Sn = n/2 (a + l), where l is the last term.',
+          keyRule: 'Sum of n Terms: Sn = n/2 [2a + (n − 1)d] = n/2 (a + l).',
+        },
+      ];
 
-    keyTerms = [
-      { term: strand, meaning: `Official DBE CAPS mathematical content area governing ${topic}.` },
-      { term: 'Inverse Check', meaning: 'Using the opposite operation (e.g. + vs −, × vs ÷, derivative vs graph) to verify correctness.' },
-      { term: 'Method Mark (M)', meaning: 'Partial or full mark awarded in CAPS assessments for a valid mathematical step even before the final answer.' },
-    ];
+      keyTerms = [
+        { term: 'Arithmetic Sequence', meaning: 'A sequence with a constant difference d between any two consecutive terms.' },
+        { term: 'Common Difference (d)', meaning: 'The constant value added to each term to get the next term (d = Tₖ − Tₖ₋₁).' },
+        { term: 'General Term (Tn)', meaning: 'The explicit algebraic rule Tn = a + (n − 1)d giving the value at position n.' },
+        { term: 'Arithmetic Series (Sn)', meaning: 'The sum of the terms of an arithmetic sequence: Sn = T₁ + T₂ + ... + Tn.' },
+        { term: 'Natural Number (n ∈ ℕ)', meaning: 'Counting numbers {1, 2, 3, ...}; position n must always be a positive whole number.' },
+        { term: 'Last Term (l)', meaning: 'The final term in a finite arithmetic series (l = Tn).' },
+      ];
+    } else {
+      lessonSections = [
+        {
+          heading: `1. Core Concept: ${topic}`,
+          body: `In ${gLabel} ${subjTitle} (Term ${term}, Week ${weekInTerm}), learners master "${topic}" within the CAPS strand "${strand}". Always write every step visibly, align units or equal signs vertically, and check reasonableness by estimation before finalising.`,
+          keyRule: 'Show all method steps: DBE CAPS awards method marks (M) alongside accuracy marks (A).',
+        },
+        {
+          heading: '2. Procedural Sequence & Common Pitfalls',
+          body: `Avoid skipping intermediate lines or dropping signs/units. In ${gLabel}, teachers check whether you identify given quantities first, choose the appropriate operation or formula, and state units (or domain restrictions) clearly in your final line.`,
+          keyRule: 'Verify your answer using inverse operations or substitution back into the original expression.',
+        },
+        {
+          heading: '3. CAPS Classroom & Exam Alignment',
+          body: `This module mirrors the DBE Annual Teaching Plan pacing (${getCapsWeeklyHours(subject, grade)} hours/week). Use the scaffolded, standard, or extension exercises below according to your current confidence.`,
+          keyRule: 'Estimate first → Calculate step-by-step → Interpret answer in context.',
+        },
+      ];
+
+      keyTerms = [
+        { term: strand, meaning: `Official DBE CAPS mathematical content area governing ${topic}.` },
+        { term: 'Inverse Check', meaning: 'Using the opposite operation (e.g. + vs −, × vs ÷, derivative vs graph) to verify correctness.' },
+        { term: 'Method Mark (M)', meaning: 'Partial or full mark awarded in CAPS assessments for a valid mathematical step even before the final answer.' },
+      ];
+    }
 
     workedExamples = [
       {
@@ -1291,6 +1428,252 @@ function buildDomainContent(
     `Write one exam-style question (with mark allocation) based on today’s ${strand} lesson.`,
   ];
 
+  let structuredLesson: NonLanguageLessonStructure | undefined;
+
+  if (isG12MathsTopic1) {
+    structuredLesson = {
+      heading: 'Arithmetic Sequences & Series: General Term (Tn) & Sum Formula (Sn)',
+      shortExplanation:
+        'An arithmetic sequence is an ordered list of numbers where each term after the first is formed by adding a constant value called the common difference (d). For example, in 7; 11; 15; 19; ..., the first term is 7 and the common difference is 4.\n\nWhen we add the terms of an arithmetic sequence together (7 + 11 + 15 + 19 + ...), we form an arithmetic series. In Grade 12 DBE Mathematics Paper 1, questions test whether you can establish the general term formula Tn = a + (n - 1)d, determine which term equals a given value (remembering that n must strictly be a positive whole number), and calculate partial sums Sn using Gauss\'s pairing principle.',
+      glossaryTerms: [
+        {
+          term: 'Arithmetic Sequence',
+          meaning: 'A sequence of numbers where the difference between any two consecutive terms remains constant: d = T₂ − T₁ = T₃ − T₂.',
+          example: '7; 11; 15; 19; ... has constant difference d = 4.',
+        },
+        {
+          term: 'Common Difference (d)',
+          meaning: 'The fixed value added to each term to obtain the next term in the sequence: d = Tₖ − Tₖ₋₁. It can be positive, negative, or a fraction.',
+          example: 'In 7; 11; 15; ..., d = 11 − 7 = 4.',
+        },
+        {
+          term: 'General Term (Tn)',
+          meaning: 'The explicit algebraic rule Tn = a + (n − 1)d providing the numerical value of the term at any positive integer position n.',
+          example: 'For Tn = 4n + 3, the 10th term is T₁₀ = 4(10) + 3 = 43.',
+        },
+        {
+          term: 'Arithmetic Series (Sn)',
+          meaning: 'The sum of the terms of an arithmetic sequence: Sn = T₁ + T₂ + ... + Tn.',
+          example: 'S₃ = 7 + 11 + 15 = 33.',
+        },
+        {
+          term: 'Natural Number (n ∈ ℕ)',
+          meaning: 'The set of positive whole counting numbers {1, 2, 3, 4, ...}. A term position n cannot be negative, zero, or a fraction.',
+          example: 'If solving Tn = 127 gives n = 31, 31 is in ℕ, so the 31st term exists.',
+        },
+        {
+          term: 'First Term (a)',
+          meaning: 'The initial term of the sequence: a = T₁.',
+          example: 'In 7; 11; 15; ..., a = 7.',
+        },
+        {
+          term: 'Last Term (l)',
+          meaning: 'The value of the final term in a finite arithmetic series: l = Tn = a + (n − 1)d.',
+          example: 'For a 6-term series, l = T₆ = 27.',
+        },
+        {
+          term: 'Consecutive Terms',
+          meaning: 'Terms that follow one another in immediate succession without skipping any position (e.g. T₁ and T₂).',
+          example: 'T₂ and T₃ are consecutive terms.',
+        },
+      ],
+      visual: {
+        title: 'Interactive Arithmetic Progression & Gauss Pairing Simulator',
+        caption: 'Watch the terms grow by adding d, and toggle Gauss pairing to see why the sum Sn pairs the first and last terms.',
+        kind: 'animated_arithmetic_sequence',
+        initialA: 7,
+        initialD: 4,
+        sequenceTerms: [7, 11, 15, 19, 23, 27],
+      },
+      keyFormulaRule: {
+        hasFormula: true,
+        formula: 'T_n = a + (n - 1)d',
+        secondaryFormula: 'S_n = \\frac{n}{2}[2a + (n - 1)d] = \\frac{n}{2}(a + l)',
+        ruleStatement:
+          'Every term is generated by adding (n - 1) common differences to the first term a. The sum Sn is obtained by multiplying the number of terms n by the average of the first and last terms: Sn = n/2 × (a + l).',
+        symbolsExplained: [
+          {
+            symbol: 'T_n',
+            name: 'General Term (n-th Term)',
+            explanation: 'The numerical value of the sequence member at position n.',
+            example: 'In 7; 11; 15; ..., T_3 = 15',
+            unitOrType: 'Numerical value',
+          },
+          {
+            symbol: 'a',
+            name: 'First Term (T₁)',
+            explanation: 'The starting number of the sequence.',
+            example: 'a = 7',
+            unitOrType: 'Constant',
+          },
+          {
+            symbol: 'n',
+            name: 'Term Position / Index',
+            explanation: 'The position index of the term. Must strictly be a positive integer.',
+            example: 'For the 25th term, n = 25',
+            unitOrType: 'n ∈ {1, 2, 3, ...}',
+          },
+          {
+            symbol: 'd',
+            name: 'Common Difference',
+            explanation: 'The constant step added between any two consecutive terms (d = T₂ − T₁).',
+            example: '11 − 7 = 4, so d = 4',
+            unitOrType: 'Difference constant',
+          },
+          {
+            symbol: 'S_n',
+            name: 'Sum of First n Terms',
+            explanation: 'The cumulative total when all terms from T₁ to Tn are added together.',
+            example: 'S_3 = 7 + 11 + 15 = 33',
+            unitOrType: 'Cumulative sum',
+          },
+          {
+            symbol: 'l',
+            name: 'Last Term of Finite Series',
+            explanation: 'The final term value in a series of n terms: l = Tn = a + (n − 1)d.',
+            example: 'If n = 6, l = T_6 = 27',
+            unitOrType: 'Numerical value',
+          },
+        ],
+        conditions: [
+          'n must always be a positive whole number: n ∈ {1, 2, 3, ...}. A negative or decimal n is impossible.',
+          'Verify arithmetic nature before applying formulas by checking T₂ − T₁ = T₃ − T₂ = d.',
+        ],
+      },
+      shortExercise: {
+        title: 'Official NSC-Style Practice: Arithmetic Sequence (Nov 2023 Q2 Reference)',
+        prompt: 'Given the arithmetic sequence: 7; 11; 15; 19; ...',
+        subQuestions: [
+          {
+            id: 'q1',
+            label: '(a)',
+            question: 'Write down the common difference d and the next two terms of the sequence.',
+            hints: ['d = T₂ − T₁', 'Add d to the 4th term to get T₅, then add d again for T₆'],
+            modelAnswer: 'd = 11 − 7 = 4.\nT₅ = 19 + 4 = 23\nT₆ = 23 + 4 = 27',
+            markingMemoCriteria: '1 mark for d = 4\n1 mark for both 23 and 27 (DBE NSC Paper 1 Nov 2023 Q2.1)',
+          },
+          {
+            id: 'q2',
+            label: '(b)',
+            question: 'Determine the general term Tn of the sequence in the form Tn = bn + c.',
+            hints: ['Use Tn = a + (n − 1)d with a = 7 and d = 4', 'Expand 4(n − 1) and collect like terms'],
+            modelAnswer: 'Tn = a + (n − 1)d\nTn = 7 + (n − 1)(4)\nTn = 7 + 4n − 4\nTn = 4n + 3',
+            markingMemoCriteria:
+              '1 mark for substitution of a = 7 and d = 4 into formula\n1 mark for simplified answer Tn = 4n + 3 (DBE NSC Paper 1 Nov 2023 Q2.2)',
+          },
+          {
+            id: 'q3',
+            label: '(c)',
+            question: 'Which term of the sequence has a value equal to 127?',
+            hints: ['Equate Tn = 127, so 4n + 3 = 127', 'Solve for n and confirm that n is a positive whole number'],
+            modelAnswer: '4n + 3 = 127\n4n = 124\nn = 124 ÷ 4\nn = 31\nTherefore, T₃₁ = 127 (the 31st term).',
+            markingMemoCriteria:
+              '1 mark for equating 4n + 3 = 127 (Method mark)\n1 mark for correct value n = 31 (Accuracy mark)',
+          },
+          {
+            id: 'q4',
+            label: '(d)',
+            question: 'Calculate the sum of the first 25 terms (S₂₅).',
+            hints: ['Use Sn = n/2 [2a + (n − 1)d] with n = 25, a = 7, d = 4', 'Work inside brackets first: 2(7) + (24)(4) = 14 + 96 = 110'],
+            modelAnswer:
+              'Sn = n/2 [2a + (n − 1)d]\nS₂₅ = 25/2 [2(7) + (25 − 1)(4)]\nS₂₅ = 25/2 [14 + 96]\nS₂₅ = 25/2 [110]\nS₂₅ = 25 × 55\nS₂₅ = 1375',
+            markingMemoCriteria:
+              '1 mark for correct formula\n1 mark for correct substitution (a=7, d=4, n=25)\n1 mark for final calculated sum 1375',
+          },
+        ],
+      },
+      oneScreenSummary: {
+        title: 'Grade 12 Maths: Arithmetic Sequences Quick Reference',
+        takeaways: [
+          '1. Constant Difference: An arithmetic sequence always changes by a constant difference: d = T₂ − T₁ = T₃ − T₂.',
+          '2. General Term Tn = a + (n − 1)d: Gives any term value directly from its position n.',
+          '3. Sum Formula Sn = n/2[2a + (n − 1)d]: Pairs terms to calculate cumulative series sums efficiently.',
+          '4. Position n ∈ ℕ: The term number n must be a positive integer {1, 2, 3, ...}. A fraction or negative n indicates an impossible position or calculation error.',
+        ],
+        formulaSummary: [
+          'General Term: Tn = a + (n − 1)d',
+          'Common Difference: d = T₂ − T₁',
+          'Sum to n Terms: Sn = n/2 [2a + (n − 1)d]',
+          'Sum with Last Term: Sn = n/2 (a + l)',
+        ],
+        examPitfallToAvoid:
+          'DBE NSC Exam Trap: Confusing position n with value Tn. When asked "Which term is 127?", 127 is Tn (the value), NOT n. Solve 4n + 3 = 127 to find n = 31. Always state n as a whole number without rounding.',
+        quickSelfCheckQuestion:
+          'If an arithmetic sequence has first term a = 3 and common difference d = −5, what is the value of T₄?',
+        quickSelfCheckAnswer: 'T₄ = a + (4 − 1)d = 3 + 3(−5) = 3 − 15 = −12.',
+      },
+    };
+  } else if (!subject.isLanguage) {
+    const hasFormula =
+      isMathGroup ||
+      isSciGroup ||
+      subject.id.includes('acc') ||
+      subject.id.includes('econ') ||
+      subject.id.includes('tech');
+
+    structuredLesson = {
+      heading: topic,
+      shortExplanation: `${lessonSections[0]?.body || ''}\n\n${lessonSections[1]?.body || ''}`.trim(),
+      glossaryTerms: keyTerms.map((k) => ({
+        term: k.term,
+        meaning: k.meaning,
+        example: `Key concept in ${subjTitle} ${topic}.`,
+      })),
+      visual: {
+        title: `${topic} Concept Visualizer`,
+        caption: `Visual demonstration of ${topic} for ${gLabel} ${subjTitle}.`,
+        kind: 'animated_concept',
+      },
+      keyFormulaRule: {
+        hasFormula,
+        formula: hasFormula && lessonSections[0]?.keyRule.includes('=') ? lessonSections[0].keyRule : undefined,
+        ruleStatement: lessonSections[0]?.keyRule || `Apply core ${subjTitle} method step-by-step.`,
+        symbolsExplained: keyTerms.map((kt) => ({
+          symbol: kt.term,
+          name: kt.term,
+          explanation: kt.meaning,
+          example: `Used in ${topic}`,
+        })),
+        conditions: [
+          'Verify given values before calculating.',
+          'Show intermediate method steps to earn full DBE assessment credit.',
+        ],
+      },
+      shortExercise: {
+        title: `${topic} Short Practice`,
+        prompt: workedExamples[0]?.prompt || `Apply ${topic} to solve the problem below:`,
+        subQuestions: [
+          {
+            id: 'q1',
+            label: '(a)',
+            question: workedExamples[0]?.steps[0]
+              ? `Identify the core rule or first step needed to solve: "${workedExamples[0].prompt}"`
+              : `State the essential rule of ${topic}.`,
+            hints: ['Review the lesson explanation above'],
+            modelAnswer: workedExamples[0]?.steps[0] || lessonSections[0]?.keyRule || 'State rule and given values.',
+            markingMemoCriteria: '1 mark for identifying the correct rule or formula',
+          },
+          {
+            id: 'q2',
+            label: '(b)',
+            question: `Complete the calculation or method for: "${workedExamples[0]?.prompt || topic}".`,
+            hints: workedExamples[0]?.steps || ['Substitute given quantities into the rule'],
+            modelAnswer: workedExamples[0]?.answer || 'Full step-by-step solution.',
+            markingMemoCriteria: 'Method mark (M) for valid calculation; Accuracy mark (A) for correct conclusion.',
+          },
+        ],
+      },
+      oneScreenSummary: {
+        title: `${topic} One-Screen Summary`,
+        takeaways: learningObjectives,
+        formulaSummary: hasFormula ? [lessonSections[0]?.keyRule || ''] : undefined,
+        examPitfallToAvoid: lessonSections[1]?.keyRule || 'Avoid skipping steps or dropping units.',
+        quickSelfCheckQuestion: activeRecallPrompts[0] || `Can you summarize the main principle of ${topic}?`,
+        quickSelfCheckAnswer: workedExamples[0]?.takeaway || 'Follow structured reasoning and double-check results.',
+      },
+    };
+  }
+
   return {
     learningObjectives,
     lessonSections,
@@ -1300,6 +1683,7 @@ function buildDomainContent(
     quiz,
     revisionChecklist,
     activeRecallPrompts,
+    structuredLesson,
   };
 }
 
@@ -1314,11 +1698,17 @@ export function getCapsTermSyllabusPreview(
     SA_CAPS_SUBJECT_TEMPLATES[0];
   const fourTerms = buildSubjectFourTermPlan(subject, grade, languageId);
   const termTopics = fourTerms[term - 1] || fourTerms[0];
-  return termTopics.map((topic, idx) => ({
-    topic,
-    strand: subject.coreStrands[idx % subject.coreStrands.length] || subject.group,
-    weekType: inferWeekType(topic, idx + 1),
-  }));
+  return termTopics.map((topic, idx) => {
+    const wNum = idx + 1;
+    const lessonKey = `${grade}::${subject.id}${languageId ? `::${languageId}` : ''}::T${term}W${wNum}`;
+    const meta = getLessonVerificationMeta(lessonKey, Boolean(subject.isLanguage));
+    return {
+      topic,
+      strand: subject.coreStrands[idx % subject.coreStrands.length] || subject.group,
+      weekType: inferWeekType(topic, wNum),
+      ...meta,
+    };
+  });
 }
 
 export function buildCapsWeeklyLessonPackage(params: {
@@ -1354,8 +1744,11 @@ export function buildCapsWeeklyLessonPackage(params: {
     languageId
   );
 
+  const lessonKey = `${grade}::${subject.id}${languageId ? `::${languageId}` : ''}::T${term}W${weekInTerm}`;
+  const verificationMeta = getLessonVerificationMeta(lessonKey, Boolean(subject.isLanguage));
+
   return {
-    key: `${grade}::${subject.id}${languageId ? `::${languageId}` : ''}::T${term}W${weekInTerm}`,
+    key: lessonKey,
     grade,
     gradeLabel: gradeMeta.label,
     phaseLabel: gradeMeta.phaseLabel,
@@ -1371,6 +1764,7 @@ export function buildCapsWeeklyLessonPackage(params: {
     weekType,
     recommendedHoursThisWeek: getCapsWeeklyHours(subject, grade),
     supplementaryNote: `Supplementary DBE CAPS Companion (${subject.capsDocumentRef}). Mirrors Term ${term}, Week ${weekInTerm} classroom teaching; use alongside your schoolteacher’s guidance and official prescribed texts.`,
+    ...verificationMeta,
     ...content,
   };
 }

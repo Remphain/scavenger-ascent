@@ -149,6 +149,13 @@ import {
   updateMediaAsset,
 } from './server/imageService.ts';
 import type { InvestigationCase, InvestigationStatus, SourceDoc } from './src/types/investigation.ts';
+import { requireAuth, type AuthRequest } from './src/middleware/auth.ts';
+import {
+  deleteInvestigationForUser,
+  getOrCreateUser,
+  listInvestigationsForFirebaseUid,
+  upsertInvestigationForUser,
+} from './src/db/users.ts';
 
 const gzipAsync = promisify(gzipCb);
 
@@ -514,6 +521,99 @@ async function startServer() {
       });
     } catch (err: any) {
       res.status(502).json({ error: err?.message || 'Server Gemini request failed.' });
+    }
+  });
+
+  // Authenticated Cloud SQL (PostgreSQL) endpoints for per-user cloud investigations
+  app.get('/api/auth/me', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const email = req.user!.email ?? '';
+      const displayName = req.user!.name ?? null;
+      const user = await getOrCreateUser(uid, email, displayName);
+      res.json({
+        user: {
+          uid: user.uid,
+          email: user.email,
+          displayName: user.displayName,
+        },
+      });
+    } catch (error: unknown) {
+      console.error('Failed to sync authenticated user:', error);
+      const message = error instanceof Error ? error.message : 'Failed to load user profile';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.get('/api/cloud/investigations', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const uid = req.user!.uid;
+      const email = req.user!.email ?? '';
+      const displayName = req.user!.name ?? null;
+      await getOrCreateUser(uid, email, displayName);
+      const rows = await listInvestigationsForFirebaseUid(uid);
+      res.json({ investigations: rows });
+    } catch (error: unknown) {
+      console.error('Failed to fetch cloud investigations:', error);
+      const message = error instanceof Error ? error.message : 'Failed to fetch investigations';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.put('/api/cloud/investigations/:caseKey', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const caseKey = String(req.params.caseKey || '').trim();
+      if (!caseKey || caseKey.length > 128) {
+        res.status(400).json({ error: 'Invalid caseKey.' });
+        return;
+      }
+      const title = String(req.body?.title || 'Untitled Investigation').trim().slice(0, 240);
+      const question = String(req.body?.question || '').slice(0, 2000);
+      const status = String(req.body?.status || 'active').slice(0, 40);
+      const payload = req.body?.payload ?? req.body;
+      const payloadJson = JSON.stringify(payload);
+      if (payloadJson.length > 2_000_000) {
+        res.status(413).json({ error: 'Investigation payload exceeds 2 MB limit.' });
+        return;
+      }
+
+      const uid = req.user!.uid;
+      const email = req.user!.email ?? '';
+      const displayName = req.user!.name ?? null;
+      const user = await getOrCreateUser(uid, email, displayName);
+      const saved = await upsertInvestigationForUser({
+        userId: user.id,
+        caseKey,
+        title,
+        question,
+        status,
+        payloadJson,
+      });
+      res.json({ investigation: saved });
+    } catch (error: unknown) {
+      console.error('Failed to save cloud investigation:', error);
+      const message = error instanceof Error ? error.message : 'Failed to save investigation';
+      res.status(500).json({ error: message });
+    }
+  });
+
+  app.delete('/api/cloud/investigations/:caseKey', requireAuth, async (req: AuthRequest, res) => {
+    try {
+      const caseKey = String(req.params.caseKey || '').trim();
+      if (!caseKey || caseKey.length > 128) {
+        res.status(400).json({ error: 'Invalid caseKey.' });
+        return;
+      }
+      const uid = req.user!.uid;
+      const email = req.user!.email ?? '';
+      const displayName = req.user!.name ?? null;
+      const user = await getOrCreateUser(uid, email, displayName);
+      const deleted = await deleteInvestigationForUser(user.id, caseKey);
+      res.json({ ok: deleted });
+    } catch (error: unknown) {
+      console.error('Failed to delete cloud investigation:', error);
+      const message = error instanceof Error ? error.message : 'Failed to delete investigation';
+      res.status(500).json({ error: message });
     }
   });
 
@@ -2559,6 +2659,109 @@ ${languageGuidance}`;
         ok: false,
         error: msg,
       });
+    }
+  });
+
+  app.post('/api/caps/andre-chat', async (req, res) => {
+    try {
+      if (!ai) {
+        res.status(503).json({
+          ok: false,
+          error: 'Andre is offline right now because GEMINI_API_KEY is not configured on the server.',
+        });
+        return;
+      }
+
+      const b = req.body || {};
+      const message = String(b.message || '').trim().slice(0, 1500);
+      if (!message) {
+        res.status(400).json({ ok: false, error: 'Type a question or answer first.' });
+        return;
+      }
+
+      const gradeLabel = String(b.gradeLabel || 'Grade 12').slice(0, 40);
+      const subjectTitle = String(b.subjectTitle || 'Mathematics').slice(0, 120);
+      const term = Math.max(1, Math.min(4, Number(b.term) || 1));
+      const weekInTerm = Math.max(1, Math.min(10, Number(b.weekInTerm) || 1));
+      const atpTopic = String(b.atpTopic || '').slice(0, 240);
+      const capsStrand = String(b.capsStrand || '').slice(0, 120);
+      const verificationStatus = b.verificationStatus === 'checked' ? 'Checked' : 'Not yet checked';
+      const sourceRef = String(b.sourceRef || '').slice(0, 200);
+      const teachingLanguageName = String(b.teachingLanguageName || 'English').slice(0, 60);
+      const keyRules = Array.isArray(b.keyRules)
+        ? b.keyRules.map((r: unknown) => String(r || '').slice(0, 240)).filter(Boolean).slice(0, 6)
+        : [];
+      const history = Array.isArray(b.history)
+        ? b.history
+            .slice(-12)
+            .map((h: any) => ({
+              role: h?.role === 'andre' ? 'Andre' : 'Learner',
+              text: String(h?.text || '').trim().slice(0, 1000),
+            }))
+            .filter((h: { text: string }) => h.text.length > 0)
+        : [];
+
+      const historyText = history.length
+        ? history.map((h: { role: string; text: string }) => `${h.role}: ${h.text}`).join('\n')
+        : '(First message in this lesson)';
+
+      const prompt = `Lesson context:
+- Grade & Subject: ${gradeLabel} ${subjectTitle}
+- Teaching language preference: ${teachingLanguageName}
+- Term ${term}, Week ${weekInTerm}
+- Topic: ${atpTopic}
+- CAPS Strand: ${capsStrand}
+- Lesson check status: ${verificationStatus}${sourceRef ? ` (${sourceRef})` : ''}
+- Key concepts shown in lesson:
+${keyRules.length ? keyRules.map((r: string, i: number) => `  ${i + 1}. ${r}`).join('\n') : '  (none listed)'}
+
+Conversation so far:
+${historyText}
+
+Latest message from learner (may be a question OR an attempt/answer to an exercise):
+${message}
+
+Respond as Andre directly to the learner in plain, encouraging, step-by-step language.`;
+
+      const systemInstruction =
+        'You are Andre, a warm, sharp South African school study companion helping a learner inside a DBE CAPS lesson. The learner may either ask you a question OR send you their answer to an exercise. When they send an answer: check each step carefully, celebrate what they got right, point out the exact mistake if wrong, and guide them clearly toward the correct answer without condescending tone. When they ask a question: explain simply with clear formulas/steps and end with one quick follow-up prompt so they can reply and practice right in the thread. If the lesson status is "Not yet checked", do NOT claim your reply or the lesson is officially verified against a DBE marking memo—add a brief plain reminder when relevant. Keep answers concise and easy to read on a phone.';
+
+      const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+      let reply = '';
+      let usedModel = models[0];
+      let lastErr: unknown = null;
+
+      for (const model of models) {
+        try {
+          const result = await ai.models.generateContent({
+            model,
+            contents: prompt,
+            config: {
+              systemInstruction,
+              temperature: 0.3,
+              maxOutputTokens: 700,
+            },
+          });
+          const text = String(result?.text || '').trim();
+          if (text) {
+            reply = text;
+            usedModel = model;
+            break;
+          }
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+
+      if (!reply) {
+        throw lastErr instanceof Error ? lastErr : new Error('Empty reply from Andre.');
+      }
+
+      res.json({ ok: true, reply, model: usedModel });
+    } catch (err: any) {
+      const msg = err?.message || 'Could not reach Andre right now.';
+      const status = /429|RESOURCE_EXHAUSTED|quota/i.test(msg) ? 429 : 500;
+      res.status(status).json({ ok: false, error: msg });
     }
   });
 

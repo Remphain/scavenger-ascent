@@ -183,7 +183,9 @@ export const SchoolCurriculumDirectory: React.FC<SchoolCurriculumDirectoryProps>
       subjectName,
       seq: prev.seq + 1,
     }));
-    studioContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    requestAnimationFrame(() => {
+      studioContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
     onRecordAuditNote?.(`Opened ${activeCountry.name} CAPS Studio: ${getGradeDisplayLabel(activeCountry, gradeKey)} ${subjectName}`);
   };
 
@@ -371,7 +373,7 @@ export const SchoolCurriculumDirectory: React.FC<SchoolCurriculumDirectoryProps>
 
       {/* South Africa Complete Grade R–12 DBE CAPS Interactive Studio */}
       {countryCode === 'ZA' && (
-        <div ref={studioContainerRef}>
+        <div ref={studioContainerRef} className="scroll-mt-24">
           <SaCapsLearningStudio
             externalGrade={studioJump.grade}
             externalSubjectName={studioJump.subjectName}

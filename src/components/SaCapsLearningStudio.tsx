@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
   BookOpen,
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Eye,
   FileText,
@@ -61,11 +62,11 @@ import {
   type ImportedCapsReferenceMatch,
 } from '../lib/saCapsAdaptive.ts';
 import {
-  requestCapsAdaptiveCoachApi,
   requestCapsMultilingualSupplementApi,
-  type CapsAdaptiveCoachResult,
   type CapsMultilingualSupplementResult,
 } from '../lib/api.ts';
+import { AndreLessonChat } from './AndreLessonChat.tsx';
+import { NonLanguageLessonViewer } from './NonLanguageLessonViewer.tsx';
 
 interface SaCapsLearningStudioProps {
   externalGrade?: SaCapsGradeKey;
@@ -97,6 +98,9 @@ export const SaCapsLearningStudio: React.FC<SaCapsLearningStudioProps> = ({
 }) => {
   const [store, setStore] = useState<CapsProgressStoreState>(() => loadCapsProgressStore());
   const [activePanel, setActivePanel] = useState<PanelViewKey>('lesson');
+  const [expandedWeekTag, setExpandedWeekTag] = useState<string | null>(null);
+  const weekRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const lessonContentRef = useRef<HTMLDivElement | null>(null);
   const [revealedExamples, setRevealedExamples] = useState<Record<string, boolean>>({});
   const [revealedHints, setRevealedHints] = useState<Record<string, boolean>>({});
   const [revealedSolutions, setRevealedSolutions] = useState<Record<string, boolean>>({});
@@ -132,15 +136,8 @@ export const SaCapsLearningStudio: React.FC<SaCapsLearningStudioProps> = ({
     model: string;
   } | null>(null);
 
-  // Live Gemini adaptive coach state
-  const [coachQuestion, setCoachQuestion] = useState('');
-  const [coachBusy, setCoachBusy] = useState(false);
-  const [coachError, setCoachError] = useState<string | null>(null);
-  const [coachResult, setCoachResult] = useState<{
-    subjectKey: string;
-    coaching: CapsAdaptiveCoachResult;
-    model: string;
-  } | null>(null);
+  // Prefill prompt forwarded to Andre when learner taps an inline exercise
+  const [andrePrefill, setAndrePrefill] = useState<{ text: string; seq: number } | null>(null);
 
   const selectedGrade = store.activeSelection.grade;
   const selectedSubjectId = store.activeSelection.subjectId;
@@ -212,6 +209,7 @@ export const SaCapsLearningStudio: React.FC<SaCapsLearningStudioProps> = ({
       return next;
     });
     setActivePanel('lesson');
+    setExpandedWeekTag(null);
   }, [externalGrade, externalSubjectName, externalJumpSeq]);
 
   const subjectRecord = useMemo(
@@ -251,7 +249,7 @@ export const SaCapsLearningStudio: React.FC<SaCapsLearningStudioProps> = ({
     setRevealedSolutions({});
     setQuizAnswers({});
     setQuizSubmitted(false);
-    setCoachError(null);
+    setAndrePrefill(null);
     setSupplementError(null);
   }, [lessonPackage.key]);
 
@@ -451,12 +449,23 @@ export const SaCapsLearningStudio: React.FC<SaCapsLearningStudioProps> = ({
   };
 
   const handleGoNextWeek = () => {
+    let nextTag: string | null = null;
     if (selectedWeek < 10) {
-      updateStoreSelection({ weekInTerm: selectedWeek + 1 });
+      const nextWeek = selectedWeek + 1;
+      updateStoreSelection({ weekInTerm: nextWeek });
+      nextTag = weekTag(selectedTerm, nextWeek);
     } else if (selectedTerm < 4) {
-      updateStoreSelection({ term: (selectedTerm + 1) as 1 | 2 | 3 | 4, weekInTerm: 1 });
+      const nextTerm = (selectedTerm + 1) as 1 | 2 | 3 | 4;
+      updateStoreSelection({ term: nextTerm, weekInTerm: 1 });
+      nextTag = weekTag(nextTerm, 1);
     }
     setActivePanel('lesson');
+    if (nextTag) {
+      setExpandedWeekTag(nextTag);
+      requestAnimationFrame(() => {
+        weekRowRefs.current[nextTag!]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
   };
 
   const handleGradeReadingQuiz = () => {
@@ -560,7 +569,6 @@ export const SaCapsLearningStudio: React.FC<SaCapsLearningStudioProps> = ({
           englishTerm: t.englishTerm,
           targetTerm: t.targetTerm,
         })),
-        learnerQuestion: coachQuestion.trim() || undefined,
       });
       setSupplementResult({
         key: `${lessonPackage.key}::${teachingLanguageId}`,
@@ -613,48 +621,6 @@ export const SaCapsLearningStudio: React.FC<SaCapsLearningStudioProps> = ({
           fallbackGrade: selectedGrade,
         })
       );
-    }
-  };
-
-  const handleAskGeminiCoach = async () => {
-    setCoachBusy(true);
-    setCoachError(null);
-    try {
-      const recentQuizScores = Object.values(subjectRecord.quizAttempts)
-        .sort((a, b) => b.answeredAt.localeCompare(a.answeredAt))
-        .slice(0, 5)
-        .map((a) => ({ weekKey: a.weekKey, scorePct: a.scorePct, topic: a.atpTopic }));
-
-      const res = await requestCapsAdaptiveCoachApi({
-        gradeLabel: lessonPackage.gradeLabel,
-        subjectTitle: lessonPackage.subjectTitle,
-        teachingLanguageId,
-        teachingLanguageName: activePack.name,
-        term: selectedTerm,
-        weekInTerm: selectedWeek,
-        atpTopic: lessonPackage.atpTopic,
-        capsStrand: lessonPackage.capsStrand,
-        masteryPct: analytics.masteryPct,
-        dbeLevelLabel: analytics.dbeLevelCode.label,
-        recommendedTier: analytics.recommendedTier,
-        knowledgeGaps: analytics.knowledgeGaps.map((g) => ({
-          skillTag: g.skillTag,
-          occurrences: g.occurrences,
-          latestScorePct: g.latestScorePct,
-        })),
-        recentQuizScores,
-        learnerQuestion: coachQuestion.trim() || undefined,
-      });
-
-      setCoachResult({
-        subjectKey: `${analytics.subjectKey}::${teachingLanguageId}`,
-        coaching: res.coaching,
-        model: res.model,
-      });
-    } catch (err: any) {
-      setCoachError(err?.message || 'Unable to reach Gemini adaptive coach right now.');
-    } finally {
-      setCoachBusy(false);
     }
   };
 
@@ -913,10 +879,10 @@ export const SaCapsLearningStudio: React.FC<SaCapsLearningStudioProps> = ({
         </div>
       </div>
 
-      {/* Main Split Workspace: Term/Week ATP Sequence + Weekly Learning Panel */}
-      <div className="grid grid-cols-1 lg:grid-cols-12">
-        {/* Left Sidebar: Term (1–4) & 10-Week ATP Sequence */}
-        <aside className="lg:col-span-4 border-b lg:border-b-0 lg:border-r border-stone-200 dark:border-zinc-800 bg-stone-50/70 dark:bg-zinc-950/60 p-4 space-y-3">
+      {/* Main Inline Accordion Workspace: Term/Week ATP Sequence opens one lesson directly below the tapped button */}
+      <div className="divide-y divide-stone-200 dark:divide-zinc-800">
+        {/* Term selector (1–4) + Knowledge Gaps */}
+        <div className="bg-stone-50/70 dark:bg-zinc-950/60 p-4 space-y-3">
           <div>
             <div className="text-[11px] font-semibold uppercase tracking-wide text-stone-500 dark:text-zinc-400 mb-1.5">
               Annual Teaching Plan · Term (1–4)
@@ -928,7 +894,10 @@ export const SaCapsLearningStudio: React.FC<SaCapsLearningStudioProps> = ({
                   <button
                     key={t}
                     type="button"
-                    onClick={() => updateStoreSelection({ term: t, weekInTerm: 1 })}
+                    onClick={() => {
+                      updateStoreSelection({ term: t, weekInTerm: 1 });
+                      setExpandedWeekTag(null);
+                    }}
                     className={`min-h-[44px] rounded-lg border text-xs font-semibold transition-colors font-mono tabular-nums ${
                       active
                         ? 'bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-stone-900 dark:border-zinc-100'
@@ -942,73 +911,23 @@ export const SaCapsLearningStudio: React.FC<SaCapsLearningStudioProps> = ({
             </div>
           </div>
 
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between text-[11px] text-stone-500 dark:text-zinc-400">
-              <span className="font-semibold uppercase tracking-wide">
-                Term {selectedTerm} Teaching Weeks (1–10)
-              </span>
-              <span className="font-mono tabular-nums">
-                Weeks {(selectedTerm - 1) * 10 + 1}–{selectedTerm * 10}
-              </span>
-            </div>
-
-            <div className="space-y-1.5 max-h-[540px] overflow-y-auto pr-0.5">
-              {termPreview.map((entry, idx) => {
-                const wNum = idx + 1;
-                const tag = weekTag(selectedTerm, wNum);
-                const isSelected = wNum === selectedWeek;
-                const isDone = Boolean(subjectRecord.completedWeeks[tag]);
-                const qAttempt = subjectRecord.quizAttempts[tag];
-
-                return (
-                  <button
-                    key={tag}
-                    type="button"
-                    onClick={() => updateStoreSelection({ weekInTerm: wNum })}
-                    className={`w-full min-h-[44px] text-left p-2.5 rounded-lg border transition-colors flex items-start gap-2.5 ${
-                      isSelected
-                        ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-500 dark:border-emerald-700'
-                        : 'bg-white dark:bg-zinc-900 border-stone-200 dark:border-zinc-800 hover:bg-stone-50 dark:hover:bg-zinc-800/70'
-                    }`}
-                  >
-                    <span
-                      className={`mt-0.5 w-6 h-6 shrink-0 rounded-md flex items-center justify-center text-[11px] font-bold font-mono tabular-nums ${
-                        isDone
-                          ? 'bg-emerald-700 text-white'
-                          : isSelected
-                            ? 'bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
-                            : 'bg-stone-100 dark:bg-zinc-800 text-stone-700 dark:text-zinc-300'
-                      }`}
-                    >
-                      {isDone ? <Check className="w-3.5 h-3.5" /> : wNum}
-                    </span>
-                    <span className="min-w-0 flex-1 space-y-0.5">
-                      <span className="block text-xs font-semibold text-stone-900 dark:text-zinc-100 leading-snug">
-                        {entry.topic}
-                      </span>
-                      <span className="block text-[11px] text-stone-500 dark:text-zinc-400 font-mono tabular-nums">
-                        Week {wNum} · {entry.strand}
-                        {qAttempt ? ` · Quiz ${qAttempt.scorePct}%` : ''}
-                      </span>
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-500 dark:text-zinc-400">
+            <span className="font-semibold uppercase tracking-wide">
+              Term {selectedTerm} Teaching Weeks (1–10) — Tap a week to open below it
+            </span>
+            <span className="font-mono tabular-nums">
+              Weeks {(selectedTerm - 1) * 10 + 1}–{selectedTerm * 10}
+            </span>
           </div>
 
           {/* Detected Knowledge Gaps for THIS subject */}
-          <div className="p-3 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 space-y-2">
-            <div className="text-[11px] font-semibold uppercase tracking-wide text-stone-600 dark:text-zinc-300 flex items-center gap-1.5">
-              <Target className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-              Knowledge Gaps ({activeSubject.shortName})
-            </div>
-            {analytics.knowledgeGaps.length === 0 ? (
-              <p className="text-[11px] text-stone-500 dark:text-zinc-400">
-                No missed quiz skills recorded yet for {activeSubjectTitle}. Complete a weekly quiz to populate gap tracking.
-              </p>
-            ) : (
-              <ul className="space-y-1.5 text-[11px]">
+          {analytics.knowledgeGaps.length > 0 && (
+            <div className="p-3 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 space-y-2">
+              <div className="text-[11px] font-semibold uppercase tracking-wide text-stone-600 dark:text-zinc-300 flex items-center gap-1.5">
+                <Target className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                Knowledge Gaps ({activeSubject.shortName})
+              </div>
+              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-[11px]">
                 {analytics.knowledgeGaps.slice(0, 4).map((gap) => (
                   <li
                     key={gap.skillTag}
@@ -1021,75 +940,233 @@ export const SaCapsLearningStudio: React.FC<SaCapsLearningStudioProps> = ({
                   </li>
                 ))}
               </ul>
-            )}
-          </div>
-        </aside>
+            </div>
+          )}
+        </div>
 
-        {/* Right Main Area: Complete Weekly Learning Panel + Adaptive AI Coach */}
-        <div className="lg:col-span-8 p-4 sm:p-5 space-y-5">
-          {/* Week Header */}
-          <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="text-xs font-mono tabular-nums text-stone-500 dark:text-zinc-400">
-                Term {lessonPackage.term} · Week {lessonPackage.weekInTerm} (Annual Week {lessonPackage.annualWeek}/40) ·{' '}
-                {lessonPackage.capsStrand}
-              </div>
-              <button
-                type="button"
-                onClick={handleToggleWeekComplete}
-                className={`min-h-[44px] px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 ${
-                  isCurrentWeekDone
-                    ? 'bg-emerald-700 text-white border-emerald-700'
-                    : 'bg-stone-50 dark:bg-zinc-950 border-stone-300 dark:border-zinc-700 text-stone-800 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800'
+        {/* Single-open Week Accordions */}
+        <div className="p-3 sm:p-4 space-y-2 bg-stone-50/40 dark:bg-zinc-950/30">
+          {termPreview.map((entry, idx) => {
+            const wNum = idx + 1;
+            const tag = weekTag(selectedTerm, wNum);
+            const isExpanded = expandedWeekTag === tag;
+            const isDone = Boolean(subjectRecord.completedWeeks[tag]);
+            const qAttempt = subjectRecord.quizAttempts[tag];
+            const isChecked = entry.verificationStatus === 'checked';
+
+            return (
+              <div
+                key={tag}
+                ref={(el) => {
+                  weekRowRefs.current[tag] = el;
+                }}
+                className={`scroll-mt-24 rounded-xl border overflow-hidden transition-colors ${
+                  isExpanded
+                    ? 'border-emerald-500 dark:border-emerald-700 bg-white dark:bg-zinc-900 shadow-xs'
+                    : 'border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900'
                 }`}
               >
-                <CheckCircle2 className="w-4 h-4" />
-                <span>{isCurrentWeekDone ? 'Week Completed' : 'Mark Week Complete'}</span>
-              </button>
-            </div>
-            <h3 className="text-base sm:text-lg font-bold text-stone-900 dark:text-zinc-50">
-              {lessonPackage.atpTopic}
-            </h3>
-            <p className="text-xs text-stone-600 dark:text-zinc-300">
-              {lessonPackage.supplementaryNote}
-            </p>
-          </div>
-
-          {/* 6-Part Weekly Learning Sub-Tabs (Android 360px-safe) */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
-            {(
-              [
-                { id: 'lesson' as const, label: ui.lessonTab, icon: BookOpen },
-                { id: 'examples' as const, label: ui.examplesTab, icon: Lightbulb },
-                { id: 'activities' as const, label: ui.exercisesTab, icon: PenLine },
-                { id: 'quiz' as const, label: ui.quizTab, icon: HelpCircle },
-                { id: 'language_lab' as const, label: ui.languageLabTab, icon: Languages },
-                { id: 'revision' as const, label: ui.revisionTab, icon: RotateCcw },
-              ] as const
-            ).map((tabItem) => {
-              const Icon = tabItem.icon;
-              const active = activePanel === tabItem.id;
-              return (
                 <button
-                  key={tabItem.id}
                   type="button"
-                  onClick={() => setActivePanel(tabItem.id)}
-                  className={`min-h-[44px] min-w-0 px-2.5 py-2 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
-                    active
-                      ? 'bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-stone-900 dark:border-zinc-100'
-                      : 'bg-stone-50 dark:bg-zinc-950 border-stone-200 dark:border-zinc-800 text-stone-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
+                  aria-expanded={isExpanded}
+                  onClick={() => {
+                    if (isExpanded) {
+                      setExpandedWeekTag(null);
+                      return;
+                    }
+                    updateStoreSelection({ weekInTerm: wNum });
+                    setExpandedWeekTag(tag);
+                    setActivePanel('lesson');
+                    requestAnimationFrame(() => {
+                      weekRowRefs.current[tag]?.scrollIntoView({
+                        behavior: 'smooth',
+                        block: 'start',
+                      });
+                    });
+                  }}
+                  className={`w-full min-h-[52px] text-left p-3 transition-colors flex items-start gap-2.5 ${
+                    isExpanded
+                      ? 'bg-emerald-50/70 dark:bg-emerald-950/40'
+                      : 'hover:bg-stone-50 dark:hover:bg-zinc-800/70'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span className="truncate">{tabItem.label}</span>
+                  <span
+                    className={`mt-0.5 w-6 h-6 shrink-0 rounded-md flex items-center justify-center text-[11px] font-bold font-mono tabular-nums ${
+                      isDone
+                        ? 'bg-emerald-700 text-white'
+                        : isExpanded
+                          ? 'bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900'
+                          : 'bg-stone-100 dark:bg-zinc-800 text-stone-700 dark:text-zinc-300'
+                    }`}
+                  >
+                    {isDone ? <Check className="w-3.5 h-3.5" /> : wNum}
+                  </span>
+                  <span className="min-w-0 flex-1 space-y-1">
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs sm:text-sm font-semibold text-stone-900 dark:text-zinc-100 leading-snug">
+                        {entry.topic}
+                      </span>
+                      <span
+                        className={`inline-flex items-center px-1.5 py-0.5 rounded-sm border text-[10px] font-semibold whitespace-nowrap ${
+                          isChecked
+                            ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
+                            : 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700/70 text-amber-900 dark:text-amber-200'
+                        }`}
+                      >
+                        {isChecked ? 'Checked' : 'Not yet checked'}
+                      </span>
+                    </span>
+                    <span className="block text-[11px] text-stone-500 dark:text-zinc-400 font-mono tabular-nums">
+                      Week {wNum} · {entry.strand}
+                      {qAttempt ? ` · Quiz ${qAttempt.scorePct}%` : ''}
+                      {isChecked && entry.sourceRef ? ` · ${entry.sourceRef}` : ''}
+                    </span>
+                  </span>
+                  <span className="mt-1 shrink-0 text-stone-500 dark:text-zinc-400">
+                    {isExpanded ? (
+                      <ChevronDown className="w-4 h-4" />
+                    ) : (
+                      <ChevronRight className="w-4 h-4" />
+                    )}
+                  </span>
                 </button>
-              );
-            })}
-          </div>
+
+                {isExpanded && selectedWeek === wNum && (
+                  <div
+                    ref={lessonContentRef}
+                    className="scroll-mt-24 border-t border-stone-200 dark:border-zinc-800 p-4 sm:p-5 space-y-5"
+                  >
+                    {/* Week Header */}
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums text-stone-500 dark:text-zinc-400">
+                          <span>
+                            Term {lessonPackage.term} · Week {lessonPackage.weekInTerm} (Annual Week {lessonPackage.annualWeek}/40) · {lessonPackage.capsStrand}
+                          </span>
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-sm border font-sans text-[11px] font-semibold ${
+                              lessonPackage.verificationStatus === 'checked'
+                                ? 'bg-emerald-50 dark:bg-emerald-950/60 border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200'
+                                : 'bg-amber-50 dark:bg-amber-950/50 border-amber-300 dark:border-amber-700/70 text-amber-900 dark:text-amber-200'
+                            }`}
+                          >
+                            {lessonPackage.verificationStatus === 'checked'
+                              ? `Checked${lessonPackage.sourceRef ? ` · ${lessonPackage.sourceRef}` : ''}`
+                              : 'Not yet checked'}
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleToggleWeekComplete}
+                          className={`min-h-[44px] px-3 py-1.5 rounded-lg border text-xs font-semibold inline-flex items-center gap-1.5 ${
+                            isCurrentWeekDone
+                              ? 'bg-emerald-700 text-white border-emerald-700'
+                              : 'bg-stone-50 dark:bg-zinc-950 border-stone-300 dark:border-zinc-700 text-stone-800 dark:text-zinc-200 hover:bg-stone-100 dark:hover:bg-zinc-800'
+                          }`}
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>{isCurrentWeekDone ? 'Week Completed' : 'Mark Week Complete'}</span>
+                        </button>
+                      </div>
+                      <h3 className="text-base sm:text-lg font-bold text-stone-900 dark:text-zinc-50">
+                        {lessonPackage.atpTopic}
+                      </h3>
+                      <p className="text-xs text-stone-600 dark:text-zinc-300">
+                        {lessonPackage.supplementaryNote}
+                      </p>
+                      {lessonPackage.verificationStatus !== 'checked' && (
+                        <p className="p-2.5 rounded-lg border border-amber-200 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/30 text-[11px] text-amber-900 dark:text-amber-200">
+                          Not yet checked against the official DBE CAPS Annual Teaching Plan or marking memorandum. Double-check topics, steps, and answers with your teacher and official DBE documents.
+                        </p>
+                      )}
+                    </div>
+
+                    {/* 6-Part Weekly Learning Sub-Tabs (Android 360px-safe) */}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-1.5">
+                      {(
+                        [
+                          { id: 'lesson' as const, label: ui.lessonTab, icon: BookOpen },
+                          { id: 'examples' as const, label: ui.examplesTab, icon: Lightbulb },
+                          { id: 'activities' as const, label: ui.exercisesTab, icon: PenLine },
+                          { id: 'quiz' as const, label: ui.quizTab, icon: HelpCircle },
+                          { id: 'language_lab' as const, label: ui.languageLabTab, icon: Languages },
+                          { id: 'revision' as const, label: ui.revisionTab, icon: RotateCcw },
+                        ] as const
+                      ).map((tabItem) => {
+                        const Icon = tabItem.icon;
+                        const active = activePanel === tabItem.id;
+                        return (
+                          <button
+                            key={tabItem.id}
+                            type="button"
+                            onClick={() => {
+                              setActivePanel(tabItem.id);
+                              requestAnimationFrame(() => {
+                                lessonContentRef.current?.scrollIntoView({
+                                  behavior: 'smooth',
+                                  block: 'start',
+                                });
+                              });
+                            }}
+                            className={`min-h-[44px] min-w-0 px-2.5 py-2 rounded-lg border text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                              active
+                                ? 'bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900 border-stone-900 dark:border-zinc-100'
+                                : 'bg-stone-50 dark:bg-zinc-950 border-stone-200 dark:border-zinc-800 text-stone-700 dark:text-zinc-300 hover:bg-stone-100 dark:hover:bg-zinc-800'
+                            }`}
+                          >
+                            <Icon className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{tabItem.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
 
           {/* Panel 1: Lesson & Explanations */}
           {activePanel === 'lesson' && (
             <div className="space-y-4">
+              {!activeSubject.isLanguage && lessonPackage.structuredLesson ? (
+                <NonLanguageLessonViewer
+                  lessonPackage={lessonPackage}
+                  onReplyToAndre={(promptText) => {
+                    setAndrePrefill((prev) => ({
+                      text: promptText,
+                      seq: (prev?.seq || 0) + 1,
+                    }));
+                  }}
+                />
+              ) : (
+                <>
+                  {/* Textbook-inspired dashed Summary: key concepts card */}
+                  {lessonPackage.lessonSections.length > 0 && (
+                    <div className="p-4 sm:p-5 rounded-xl border-2 border-dashed border-stone-400/80 dark:border-zinc-600 bg-stone-50/80 dark:bg-zinc-950/60 space-y-3">
+                      <div className="space-y-0.5">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-stone-500 dark:text-zinc-400">
+                      Summary
+                    </div>
+                    <h4 className="text-sm font-bold text-stone-900 dark:text-zinc-100">
+                      Key concepts for this week
+                    </h4>
+                  </div>
+                  <ol className="space-y-3 list-none pl-0">
+                    {lessonPackage.lessonSections.map((sec, idx) => (
+                      <li key={idx} className="space-y-1.5 text-xs text-stone-800 dark:text-zinc-200">
+                        <div className="flex gap-2.5 items-start">
+                          <span className="font-mono font-bold text-emerald-700 dark:text-emerald-400 shrink-0 tabular-nums">
+                            {idx + 1}.
+                          </span>
+                          <span className="font-semibold text-stone-900 dark:text-zinc-100">
+                            {sec.heading}
+                          </span>
+                        </div>
+                        <div className="ml-5 px-3 py-2 rounded-lg bg-white dark:bg-zinc-900 border border-stone-200 dark:border-zinc-800 text-center font-medium text-stone-900 dark:text-zinc-100">
+                          {sec.keyRule}
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+
               <div className="p-3.5 rounded-lg bg-stone-50 dark:bg-zinc-950 border border-stone-200 dark:border-zinc-800 space-y-2">
                 <div className="text-xs font-bold text-stone-900 dark:text-zinc-100">
                   Learning Objectives ({lessonPackage.gradeLabel})
@@ -1105,7 +1182,7 @@ export const SaCapsLearningStudio: React.FC<SaCapsLearningStudioProps> = ({
                 {lessonPackage.lessonSections.map((sec, idx) => (
                   <div
                     key={idx}
-                    className="p-4 rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 space-y-2"
+                    className="p-4 rounded-xl border border-stone-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 space-y-2.5"
                   >
                     <h4 className="text-sm font-bold text-stone-900 dark:text-zinc-100">
                       {sec.heading}
@@ -1113,12 +1190,56 @@ export const SaCapsLearningStudio: React.FC<SaCapsLearningStudioProps> = ({
                     <p className="text-xs text-stone-700 dark:text-zinc-300 leading-relaxed">
                       {sec.body}
                     </p>
-                    <div className="p-2.5 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/50 text-xs text-emerald-900 dark:text-emerald-200 font-medium">
-                      Key CAPS Rule: {sec.keyRule}
+                    <div className="px-3.5 py-2.5 rounded-lg bg-emerald-50/70 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-800/50 text-xs text-center text-emerald-950 dark:text-emerald-200 font-medium">
+                      {sec.keyRule}
                     </div>
                   </div>
                 ))}
               </div>
+
+              {/* Textbook-inspired shaded inline Exercise box */}
+              {orderedActivities[0] && (
+                <div className="p-4 rounded-xl border-l-4 border-stone-800 dark:border-zinc-200 bg-stone-100 dark:bg-zinc-800/70 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="px-2 py-0.5 rounded bg-stone-900 dark:bg-zinc-100 text-white dark:text-zinc-900 text-[11px] font-bold">
+                        Exercise
+                      </span>
+                      <span className="text-xs font-semibold text-stone-900 dark:text-zinc-100">
+                        {orderedActivities[0].title}
+                      </span>
+                    </div>
+                    <span className="text-[11px] text-stone-500 dark:text-zinc-400">
+                      {orderedActivities[0].tierLabel} · ~{orderedActivities[0].estimatedMinutes} min
+                    </span>
+                  </div>
+                  <p className="text-xs text-stone-800 dark:text-zinc-200 leading-relaxed">
+                    {orderedActivities[0].instructions}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setAndrePrefill((prev) => ({
+                          text: `For "${orderedActivities[0].title}", here is my attempt: `,
+                          seq: (prev?.seq || 0) + 1,
+                        }))
+                      }
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <span>Reply to Andre with your answer</span>
+                      <ArrowRight className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setActivePanel('activities')}
+                      className="min-h-[38px] px-3 py-1.5 rounded-lg border border-stone-300 dark:border-zinc-600 bg-white dark:bg-zinc-900 text-xs font-semibold text-stone-700 dark:text-zinc-200 hover:bg-stone-50 dark:hover:bg-zinc-800 transition-colors"
+                    >
+                      All exercises
+                    </button>
+                  </div>
+                </div>
+              )}
 
               {/* Key Terms & Bilingual Subject Terminology */}
               <div className="p-4 rounded-xl border border-stone-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 space-y-3">
@@ -1445,8 +1566,10 @@ export const SaCapsLearningStudio: React.FC<SaCapsLearningStudioProps> = ({
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
-            </div>
+            </>
           )}
+        </div>
+      )}
 
           {/* Panel 2: Worked Examples (Attempt-First Reveal) */}
           {activePanel === 'examples' && (
@@ -2077,126 +2200,26 @@ export const SaCapsLearningStudio: React.FC<SaCapsLearningStudioProps> = ({
             </div>
           )}
 
-          {/* Adaptive AI Companion Section (Per-Subject Independent Engine) */}
-          <div className="p-4 rounded-xl border border-stone-200 dark:border-zinc-800 bg-stone-50 dark:bg-zinc-950 space-y-3">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="space-y-0.5">
-                <div className="text-xs font-bold text-stone-900 dark:text-zinc-100 flex items-center gap-1.5">
-                  <Sparkles className="w-4 h-4 text-emerald-700 dark:text-emerald-400" />
-                  Adaptive Learning Coach · {lessonPackage.gradeLabel} {activeSubjectTitle}
-                </div>
-                <p className="text-[11px] text-stone-600 dark:text-zinc-400">
-                  Tracks {activeSubject.shortName} progress independently, spots knowledge gaps, and adjusts practice difficulty using live Gemini coaching when configured on the server.
-                </p>
+          {/* Conversational learning with Andre directly inside the lesson (no separate Ask button) */}
+          <AndreLessonChat
+            lessonKey={lessonPackage.key}
+            gradeLabel={lessonPackage.gradeLabel}
+            subjectTitle={activeSubjectTitle}
+            term={selectedTerm}
+            weekInTerm={selectedWeek}
+            atpTopic={lessonPackage.atpTopic}
+            capsStrand={lessonPackage.capsStrand}
+            verificationStatus={lessonPackage.verificationStatus}
+            sourceRef={lessonPackage.sourceRef}
+            teachingLanguageName={activePack.name}
+            keyRules={lessonPackage.lessonSections.map((s) => `${s.heading}: ${s.keyRule}`)}
+            prefillPrompt={andrePrefill}
+          />
+                  </div>
+                )}
               </div>
-            </div>
-
-            <div className="flex flex-col sm:flex-row gap-2">
-              <input
-                type="text"
-                value={coachQuestion}
-                onChange={(e) => setCoachQuestion(e.target.value)}
-                placeholder={`Optional: ask about "${lessonPackage.atpTopic.slice(0, 48)}" or request a tailored gap drill...`}
-                className="flex-1 min-h-[44px] px-3 py-2 rounded-lg border border-stone-300 dark:border-zinc-700 bg-white dark:bg-zinc-900 text-xs text-stone-900 dark:text-zinc-100"
-              />
-              <button
-                type="button"
-                disabled={coachBusy}
-                onClick={handleAskGeminiCoach}
-                className="min-h-[44px] px-4 py-2 rounded-lg bg-stone-900 hover:bg-stone-800 dark:bg-zinc-100 dark:hover:bg-zinc-200 text-white dark:text-zinc-900 text-xs font-semibold disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
-              >
-                <GraduationCap className="w-4 h-4" />
-                <span>{coachBusy ? 'Analysing Progress...' : 'Adapt Plan & Coach Me'}</span>
-              </button>
-            </div>
-
-            {coachError && (
-              <div className="p-3 rounded-lg border border-amber-300 dark:border-amber-800 bg-amber-50/80 dark:bg-amber-950/30 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <div>
-                  <div className="font-semibold">Live AI Coach Unavailable</div>
-                  <div>{coachError}</div>
-                </div>
-              </div>
-            )}
-
-            {coachResult && coachResult.subjectKey === `${activeSubjectKey}::${teachingLanguageId}` && (
-              <div className="p-4 rounded-xl bg-white dark:bg-zinc-900 border border-emerald-300 dark:border-emerald-800 space-y-3 text-xs break-words">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-bold text-stone-900 dark:text-zinc-100">
-                    Personalized Coaching Plan ({TIER_LABELS[coachResult.coaching.adjustedDifficultyTier]} · {activePack.name})
-                  </span>
-                  <span className="text-[11px] font-mono text-stone-500 dark:text-zinc-400">
-                    Model: {coachResult.model}
-                  </span>
-                </div>
-
-                <div className="space-y-1">
-                  <div className="font-semibold text-stone-800 dark:text-zinc-200">
-                    Progress &amp; Gap Diagnosis
-                  </div>
-                  <p className="text-stone-700 dark:text-zinc-300">
-                    {coachResult.coaching.diagnosisSummary}
-                  </p>
-                </div>
-
-                <div className="space-y-1">
-                  <div className="font-semibold text-stone-800 dark:text-zinc-200">
-                    Targeted Explanation
-                  </div>
-                  <p className="text-stone-700 dark:text-zinc-300 whitespace-pre-line">
-                    {coachResult.coaching.targetedExplanation}
-                  </p>
-                </div>
-
-                <div className="p-3 rounded-lg bg-stone-50 dark:bg-zinc-950 border border-stone-200 dark:border-zinc-800 space-y-1.5">
-                  <div className="font-bold text-stone-900 dark:text-zinc-100">
-                    Adjusted Activity: {coachResult.coaching.tailoredActivity.title}
-                  </div>
-                  <p className="text-stone-700 dark:text-zinc-300">
-                    {coachResult.coaching.tailoredActivity.prompt}
-                  </p>
-                  <ul className="list-disc pl-4 text-stone-600 dark:text-zinc-400 space-y-0.5">
-                    {coachResult.coaching.tailoredActivity.hints.map((h, i) => (
-                      <li key={i}>{h}</li>
-                    ))}
-                  </ul>
-                  <div className="text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
-                    Check Criteria: {coachResult.coaching.tailoredActivity.checkCriteria}
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-                  <div className="text-[11px] text-stone-600 dark:text-zinc-400">
-                    Classroom Sync: {coachResult.coaching.classroomSyncTip}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const recTerm = Math.max(
-                        1,
-                        Math.min(4, Number(coachResult.coaching.nextRecommendedFocus.term) || 1)
-                      ) as 1 | 2 | 3 | 4;
-                      const recWeek = Math.max(
-                        1,
-                        Math.min(10, Number(coachResult.coaching.nextRecommendedFocus.week) || 1)
-                      );
-                      handleSetTierPreference(coachResult.coaching.adjustedDifficultyTier);
-                      updateStoreSelection({ term: recTerm, weekInTerm: recWeek });
-                      setActivePanel('lesson');
-                    }}
-                    className="min-h-[44px] px-3 py-1.5 rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                  >
-                    <span>
-                      Apply &amp; Open T{coachResult.coaching.nextRecommendedFocus.term} W
-                      {coachResult.coaching.nextRecommendedFocus.week}
-                    </span>
-                    <ArrowRight className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
+            );
+          })}
         </div>
       </div>
 

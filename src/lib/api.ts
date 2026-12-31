@@ -2168,6 +2168,32 @@ export async function requestCapsAdaptiveCoachApi(
   return postJson('/api/caps/adaptive-coach', payload);
 }
 
+export interface CapsAndreChatRequest {
+  gradeLabel: string;
+  subjectTitle: string;
+  term: number;
+  weekInTerm: number;
+  atpTopic: string;
+  capsStrand: string;
+  verificationStatus: 'checked' | 'not_yet_checked';
+  sourceRef?: string;
+  teachingLanguageName: string;
+  keyRules: string[];
+  history: Array<{ role: 'learner' | 'andre'; text: string }>;
+  message: string;
+}
+
+export async function requestCapsAndreChatApi(
+  payload: CapsAndreChatRequest
+): Promise<{ ok: true; reply: string; model: string }> {
+  if (shouldUseStandaloneRuntime()) {
+    throw new Error(
+      'Andre live chat needs the hosted web app connection. Lesson notes and offline practice remain available here.'
+    );
+  }
+  return postJson('/api/caps/andre-chat', payload);
+}
+
 export interface CapsMultilingualSupplementRequest {
   gradeLabel: string;
   subjectTitle: string;
