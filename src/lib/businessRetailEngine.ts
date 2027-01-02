@@ -2,6 +2,7 @@ export const BUSINESS_RETAIL_STORAGE_KEY = 'scav_business_retail_v1';
 
 export type BusinessSector =
   | 'retail'
+  | 'informal_multi'
   | 'ecom'
   | 'hospitality'
   | 'services'
@@ -116,6 +117,76 @@ export interface BusinessPlanState {
   actions: BusinessAction[];
 }
 
+export interface InformalHustleLine {
+  id: string;
+  name: string;
+  category: 'beauty_hair' | 'perfume_goods' | 'lending' | 'transport' | 'food_spaza' | 'clothing' | 'services' | 'other';
+  createdAt: string;
+}
+
+export type InformalEntryType =
+  | 'sale_in'
+  | 'expense_out'
+  | 'restock_out'
+  | 'personal_draw'
+  | 'loan_given'
+  | 'loan_repaid';
+
+export interface InformalCashEntry {
+  id: string;
+  hustleId: string;
+  type: InformalEntryType;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  note: string;
+  customer?: string;
+  createdAt: string;
+}
+
+export interface InformalDebtorRecord {
+  id: string;
+  customerName: string;
+  hustleId: string;
+  kind: 'credit_sale' | 'loan';
+  principalAmount: number;
+  totalExpected: number; // equals principal for credit sale, or principal + agreed fee/interest for loan
+  amountPaid: number;
+  dueDate?: string;
+  phoneOrContact?: string;
+  note: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface InformalHustleSummaryRow {
+  hustleId: string;
+  hustleName: string;
+  cashIn: number;
+  restockOut: number;
+  expenseOut: number;
+  loanGiven: number;
+  loanRepaid: number;
+  personalDraw: number;
+  operatingProfit: number; // sale_in - restock_out - expense_out (plus loan_repaid - loan_given only tracked separately)
+  outstandingOwed: number;
+  entryCount: number;
+}
+
+export interface InformalLedgerTotals {
+  totalSalesIn: number;
+  totalRestockOut: number;
+  totalExpenseOut: number;
+  totalLoanGiven: number;
+  totalLoanRepaid: number;
+  totalPersonalDraw: number;
+  tradingProfit: number; // totalSalesIn - totalRestockOut - totalExpenseOut
+  netCashFlow: number; // totalSalesIn + totalLoanRepaid - totalRestockOut - totalExpenseOut - totalLoanGiven - totalPersonalDraw
+  totalOutstandingOwed: number;
+  activeDebtorsCount: number;
+  overdueDebtorsCount: number;
+  byHustle: InformalHustleSummaryRow[];
+}
+
 export interface BusinessRetailState {
   version: 1;
   profile: BusinessProfile;
@@ -124,10 +195,14 @@ export interface BusinessRetailState {
   diagnosis: BusinessDiagnosisState;
   plan: BusinessPlanState;
   methodologyChecked: number[];
+  hustles?: InformalHustleLine[];
+  cashEntries?: InformalCashEntry[];
+  debtors?: InformalDebtorRecord[];
   updatedAt: string;
 }
 
 export const SECTOR_OPTIONS: Array<{ value: BusinessSector; label: string }> = [
+  { value: 'informal_multi', label: 'Informal / Multi-Hustle Trader' },
   { value: 'retail', label: 'Physical Retail' },
   { value: 'ecom', label: 'Online / E-Commerce' },
   { value: 'hospitality', label: 'Hospitality' },
@@ -139,6 +214,7 @@ export const SECTOR_OPTIONS: Array<{ value: BusinessSector; label: string }> = [
 ];
 
 export const MODEL_OPTIONS: Array<{ value: Exclude<BusinessSector, 'public'>; label: string }> = [
+  { value: 'informal_multi', label: 'Informal / multi-hustle trader' },
   { value: 'retail', label: 'Physical retail' },
   { value: 'ecom', label: 'Online / e-commerce' },
   { value: 'hospitality', label: 'Hospitality' },
@@ -269,6 +345,12 @@ export const MEASURES_BY_FOCUS: Record<BusinessFocusKey, MeasureSpec[]> = {
 };
 
 export const MEASURES_BY_MODEL: Record<Exclude<BusinessSector, 'public'>, MeasureSpec[]> = {
+  informal_multi: [
+    { name: 'Profit per hustle line', why: 'Shows which hustle actually earns money and which one drains cash', dataNeeded: 'Cash in vs restock/expenses per hustle' },
+    { name: 'Cash in hand vs money owed to you', why: 'Prevents running out of restock money when customers buy on credit', dataNeeded: 'Sales cash book + debtor/loan book' },
+    { name: 'Personal draws vs business profit', why: 'Keeps household spending separate from working capital', dataNeeded: 'Tag personal money taken out separately' },
+    { name: 'Collection rate on credit & loans', why: 'Tracks how much lent or credited money comes back on time', dataNeeded: 'Repayments recorded against due dates' },
+  ],
   retail: [
     { name: 'Average transaction value (ATV)', why: 'Basket spend per paying customer', dataNeeded: 'Revenue and transaction count' },
     { name: 'Footfall conversion rate', why: 'Share of visitors who purchase', dataNeeded: 'Door counts and till transactions' },
@@ -434,6 +516,9 @@ export function createDefaultBusinessState(): BusinessRetailState {
       actions: [],
     },
     methodologyChecked: [],
+    hustles: [],
+    cashEntries: [],
+    debtors: [],
     updatedAt: new Date().toISOString(),
   };
 }
@@ -471,6 +556,9 @@ export function loadBusinessState(): BusinessRetailState {
         actions: Array.isArray(parsed.plan?.actions) ? parsed.plan.actions : [],
       },
       methodologyChecked: Array.isArray(parsed.methodologyChecked) ? parsed.methodologyChecked : [],
+      hustles: Array.isArray(parsed.hustles) ? parsed.hustles : [],
+      cashEntries: Array.isArray(parsed.cashEntries) ? parsed.cashEntries : [],
+      debtors: Array.isArray(parsed.debtors) ? parsed.debtors : [],
     };
   } catch {
     return base;
@@ -687,5 +775,182 @@ export function formatDiagnosisMarkdown(state: BusinessRetailState): string {
     lines.push(ans || '_Not recorded yet._');
     lines.push('');
   });
+  return lines.join('\n');
+}
+
+export const INFORMAL_HUSTLE_PRESETS: Array<{ name: string; category: InformalHustleLine['category'] }> = [
+  { name: 'Hair & Beauty', category: 'beauty_hair' },
+  { name: 'Perfumes & Fragrances', category: 'perfume_goods' },
+  { name: 'Small Loans / Lending', category: 'lending' },
+  { name: 'Transport / Deliveries', category: 'transport' },
+  { name: 'Snacks / Spaza Goods', category: 'food_spaza' },
+  { name: 'Clothes & Sneakers', category: 'clothing' },
+  { name: 'Airtime / Data / Services', category: 'services' },
+];
+
+export const INFORMAL_ENTRY_TYPE_LABELS: Record<InformalEntryType, string> = {
+  sale_in: 'Money In (Sale / Fare / Job)',
+  restock_out: 'Restock / Stock Bought',
+  expense_out: 'Running Cost (Fuel / Airtime / Supplies)',
+  personal_draw: 'Took for Myself (Personal)',
+  loan_given: 'Loan Given Out',
+  loan_repaid: 'Loan Repaid / Book Paid',
+};
+
+export function computeInformalLedgerTotals(
+  hustles: InformalHustleLine[],
+  entries: InformalCashEntry[],
+  debtors: InformalDebtorRecord[]
+): InformalLedgerTotals {
+  const today = new Date().toISOString().slice(0, 10);
+  const byId = new Map<string, InformalHustleSummaryRow>();
+
+  for (const h of hustles) {
+    byId.set(h.id, {
+      hustleId: h.id,
+      hustleName: h.name,
+      cashIn: 0,
+      restockOut: 0,
+      expenseOut: 0,
+      loanGiven: 0,
+      loanRepaid: 0,
+      personalDraw: 0,
+      operatingProfit: 0,
+      outstandingOwed: 0,
+      entryCount: 0,
+    });
+  }
+
+  let totalSalesIn = 0;
+  let totalRestockOut = 0;
+  let totalExpenseOut = 0;
+  let totalLoanGiven = 0;
+  let totalLoanRepaid = 0;
+  let totalPersonalDraw = 0;
+
+  for (const e of entries) {
+    const amt = Number.isFinite(e.amount) && e.amount > 0 ? e.amount : 0;
+    if (!byId.has(e.hustleId)) {
+      byId.set(e.hustleId, {
+        hustleId: e.hustleId,
+        hustleName: 'General',
+        cashIn: 0,
+        restockOut: 0,
+        expenseOut: 0,
+        loanGiven: 0,
+        loanRepaid: 0,
+        personalDraw: 0,
+        operatingProfit: 0,
+        outstandingOwed: 0,
+        entryCount: 0,
+      });
+    }
+    const row = byId.get(e.hustleId)!;
+    row.entryCount += 1;
+
+    switch (e.type) {
+      case 'sale_in':
+        row.cashIn += amt;
+        totalSalesIn += amt;
+        break;
+      case 'restock_out':
+        row.restockOut += amt;
+        totalRestockOut += amt;
+        break;
+      case 'expense_out':
+        row.expenseOut += amt;
+        totalExpenseOut += amt;
+        break;
+      case 'personal_draw':
+        row.personalDraw += amt;
+        totalPersonalDraw += amt;
+        break;
+      case 'loan_given':
+        row.loanGiven += amt;
+        totalLoanGiven += amt;
+        break;
+      case 'loan_repaid':
+        row.loanRepaid += amt;
+        totalLoanRepaid += amt;
+        break;
+    }
+  }
+
+  let totalOutstandingOwed = 0;
+  let activeDebtorsCount = 0;
+  let overdueDebtorsCount = 0;
+
+  for (const d of debtors) {
+    const remaining = Math.max(0, (d.totalExpected || 0) - (d.amountPaid || 0));
+    if (remaining > 0.009) {
+      totalOutstandingOwed += remaining;
+      activeDebtorsCount += 1;
+      if (d.dueDate && d.dueDate < today) {
+        overdueDebtorsCount += 1;
+      }
+      if (byId.has(d.hustleId)) {
+        byId.get(d.hustleId)!.outstandingOwed += remaining;
+      }
+    }
+  }
+
+  const byHustle = Array.from(byId.values()).map((row) => ({
+    ...row,
+    operatingProfit: Math.round((row.cashIn - row.restockOut - row.expenseOut) * 100) / 100,
+  }));
+
+  const tradingProfit = Math.round((totalSalesIn - totalRestockOut - totalExpenseOut) * 100) / 100;
+  const netCashFlow =
+    Math.round(
+      (totalSalesIn + totalLoanRepaid - totalRestockOut - totalExpenseOut - totalLoanGiven - totalPersonalDraw) * 100
+    ) / 100;
+
+  return {
+    totalSalesIn,
+    totalRestockOut,
+    totalExpenseOut,
+    totalLoanGiven,
+    totalLoanRepaid,
+    totalPersonalDraw,
+    tradingProfit,
+    netCashFlow,
+    totalOutstandingOwed: Math.round(totalOutstandingOwed * 100) / 100,
+    activeDebtorsCount,
+    overdueDebtorsCount,
+    byHustle,
+  };
+}
+
+export function informalLedgerToCsv(
+  hustles: InformalHustleLine[],
+  entries: InformalCashEntry[],
+  debtors: InformalDebtorRecord[],
+  currency: string
+): string {
+  const nameOf = (id: string) => hustles.find((h) => h.id === id)?.name || 'General';
+  const esc = (v: unknown) => {
+    const s = String(v ?? '');
+    return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines: string[] = [
+    ['RecordType', 'Date', 'Hustle', 'TypeOrKind', 'Customer', `Amount(${currency})`, 'Paid', 'Remaining', 'DueDate', 'Note']
+      .map(esc)
+      .join(','),
+  ];
+  for (const e of entries) {
+    lines.push(
+      ['CashBook', e.date, nameOf(e.hustleId), INFORMAL_ENTRY_TYPE_LABELS[e.type], e.customer || '', e.amount.toFixed(2), '', '', '', e.note]
+        .map(esc)
+        .join(',')
+    );
+  }
+  for (const d of debtors) {
+    const rem = Math.max(0, d.totalExpected - d.amountPaid);
+    lines.push(
+      ['WhoOwesMe', d.createdAt.slice(0, 10), nameOf(d.hustleId), d.kind === 'loan' ? 'Loan' : 'Credit Sale', d.customerName, d.totalExpected.toFixed(2), d.amountPaid.toFixed(2), rem.toFixed(2), d.dueDate || '', d.note]
+        .map(esc)
+        .join(',')
+    );
+  }
   return lines.join('\n');
 }

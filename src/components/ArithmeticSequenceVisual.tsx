@@ -19,6 +19,14 @@ export const ArithmeticSequenceVisual: React.FC<ArithmeticSequenceVisualProps> =
   const [isPlaying, setIsPlaying] = useState(false);
   const [viewMode, setViewMode] = useState<'progression' | 'gauss_pairing'>('progression');
 
+  useEffect(() => {
+    setA(initialA);
+    setD(initialD);
+    setActiveStep(1);
+    setIsPlaying(false);
+    setViewMode('progression');
+  }, [initialA, initialD, initialTermsCount]);
+
   // Generate sequence terms
   const terms = useMemo(() => {
     return Array.from({ length: termsCount }, (_, i) => {
@@ -119,7 +127,7 @@ export const ArithmeticSequenceVisual: React.FC<ArithmeticSequenceVisualProps> =
             <svg
               className="w-full h-full"
               viewBox="0 0 600 220"
-              preserveAspectRatio="none"
+              preserveAspectRatio="xMidYMid meet"
               aria-label="Moving visual of arithmetic sequence"
             >
               <defs>

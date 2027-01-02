@@ -250,6 +250,35 @@ export function evaluateLatestMark(): {
   };
 }
 
+export function markPack(packId: string, previousId: string | null = null): string {
+  createCheckpoint(`before ${packId}`);
+  const marks = readArr<EvoMark>(EVO_MARKS_KEY);
+  marks.push({ packId, previousId: previousId || null, at: Date.now() });
+  writeArr(EVO_MARKS_KEY, marks);
+  return 'marked';
+}
+
+export function autoRollbackIfWorse() {
+  const evaluation = evaluateLatestMark();
+  if (evaluation.status === 'rollback_recommended') {
+    const rollback = rollbackToCheckpoint();
+    return { ...evaluation, rollback };
+  }
+  return evaluation;
+}
+
+export interface EvoGlobalApi {
+  ledger: typeof getEvoLedger;
+  lessons: typeof getEvoLessons;
+  mark: typeof markPack;
+  evaluate: typeof evaluateLatestMark;
+  checkpoint: typeof createCheckpoint;
+  checkpoints: typeof getEvoCheckpoints;
+  rollback: typeof rollbackToCheckpoint;
+  autoRollbackIfWorse: typeof autoRollbackIfWorse;
+  exportJSON: typeof exportEvoLedgerJson;
+}
+
 let watcherInstalled = false;
 
 export function installEvoWatcher(): () => void {
@@ -267,12 +296,37 @@ export function installEvoWatcher(): () => void {
     recordEvoError('promise', msg, 'promise');
   };
 
+  const originalConsoleError = console.error;
+  console.error = (...args: unknown[]) => {
+    try {
+      const joined = args.map((a) => (a instanceof Error ? a.message : String(a))).join(' ');
+      recordEvoError('console.error', joined, 'console');
+    } catch {
+      // Ignore watcher failures
+    }
+    return originalConsoleError.apply(console, args);
+  };
+
   window.addEventListener('error', onError);
   window.addEventListener('unhandledrejection', onRejection);
+
+  (window as Window & { EVO?: EvoGlobalApi }).EVO = {
+    ledger: getEvoLedger,
+    lessons: getEvoLessons,
+    mark: markPack,
+    evaluate: evaluateLatestMark,
+    checkpoint: createCheckpoint,
+    checkpoints: getEvoCheckpoints,
+    rollback: rollbackToCheckpoint,
+    autoRollbackIfWorse,
+    exportJSON: exportEvoLedgerJson,
+  };
 
   return () => {
     window.removeEventListener('error', onError);
     window.removeEventListener('unhandledrejection', onRejection);
+    console.error = originalConsoleError;
     watcherInstalled = false;
   };
 }
+

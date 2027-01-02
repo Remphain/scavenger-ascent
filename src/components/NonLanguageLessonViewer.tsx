@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   BookOpen,
@@ -45,6 +45,14 @@ export const NonLanguageLessonViewer: React.FC<NonLanguageLessonViewerProps> = (
   const [revealedHints, setRevealedHints] = useState<Record<string, boolean>>({});
   const [revealedSolutions, setRevealedSolutions] = useState<Record<string, boolean>>({});
   const [revealedSelfCheck, setRevealedSelfCheck] = useState(false);
+
+  useEffect(() => {
+    setCurrentStep(0);
+    setSelectedGlossaryTerm(null);
+    setRevealedHints({});
+    setRevealedSolutions({});
+    setRevealedSelfCheck(false);
+  }, [lessonPackage.key]);
 
   const structured = lessonPackage.structuredLesson;
   if (!structured) {

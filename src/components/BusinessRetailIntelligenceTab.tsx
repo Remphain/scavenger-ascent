@@ -20,6 +20,7 @@ import {
   Target,
   Trash2,
   Upload,
+  Wallet,
 } from 'lucide-react';
 import {
   ALTERNATIVE_EXPLANATIONS,
@@ -50,8 +51,9 @@ import {
 } from '../lib/businessRetailEngine.ts';
 import { getSelectedLibraryCountryCode, saveTextToLibrary } from '../lib/libraryStore.ts';
 import { SaLocalBriefingPanel } from './SaLocalBriefingPanel.tsx';
+import { InformalHustleLedger } from './InformalHustleLedger.tsx';
 
-type RetailSubTab = 'overview' | 'sa_local' | 'records' | 'diagnosis' | 'planner' | 'methodology';
+type RetailSubTab = 'overview' | 'hustle' | 'sa_local' | 'records' | 'diagnosis' | 'planner' | 'methodology';
 
 export interface BusinessRetailIntelligenceTabProps {
   onRecordAuditNote?: (note: string) => void;
@@ -562,6 +564,7 @@ export const BusinessRetailIntelligenceTab: React.FC<BusinessRetailIntelligenceT
         {(
           [
             { key: 'overview', label: 'KPI Calculator & Profile', icon: Store },
+            { key: 'hustle', label: `Informal / Side Hustles${(state.cashEntries?.length || state.debtors?.length) ? ` (${(state.cashEntries?.length || 0) + (state.debtors?.length || 0)})` : ''}`, icon: Wallet },
             { key: 'sa_local', label: 'SA Cities, Townships & Growth', icon: MapPin },
             { key: 'records', label: `Saved Records & Compare (${state.records.length})`, icon: BarChart3 },
             { key: 'diagnosis', label: `Guided Diagnosis (${answeredStepsCount}/${DIAGNOSIS_STEPS.length})`, icon: ClipboardCheck },
@@ -589,6 +592,27 @@ export const BusinessRetailIntelligenceTab: React.FC<BusinessRetailIntelligenceT
         })}
       </div>
 
+      {/* 1.2 INFORMAL & MULTI-HUSTLE LEDGER */}
+      {subTab === 'hustle' && (
+        <InformalHustleLedger
+          currency={cur}
+          hustles={state.hustles || []}
+          entries={state.cashEntries || []}
+          debtors={state.debtors || []}
+          onUpdateHustles={(next, toast) =>
+            commit((prev) => ({ ...prev, hustles: next }), toast)
+          }
+          onUpdateEntries={(next, toast) =>
+            commit((prev) => ({ ...prev, cashEntries: next }), toast)
+          }
+          onUpdateDebtors={(next, toast) =>
+            commit((prev) => ({ ...prev, debtors: next }), toast)
+          }
+          onNotify={(kind, text) => setNotice({ kind, text })}
+          onRecordAuditNote={onRecordAuditNote}
+        />
+      )}
+
       {/* 1.5 SOUTH AFRICAN CITIES, TOWNSHIPS & GROWTH INTELLIGENCE */}
       {subTab === 'sa_local' && (
         <SaLocalBriefingPanel compact onRecordAuditNote={onRecordAuditNote} />
@@ -596,7 +620,20 @@ export const BusinessRetailIntelligenceTab: React.FC<BusinessRetailIntelligenceT
 
       {/* 1. OVERVIEW: PROFILE + LIVE KPI CALCULATOR */}
       {subTab === 'overview' && (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200/80 dark:border-teal-800/60 text-xs">
+            <span className="text-teal-950 dark:text-teal-200">
+              Running several informal hustles (hair, perfumes, small loans, transport, snacks)? Use the simple cash book &amp; &ldquo;Who Owes Me&rdquo; tracker.
+            </span>
+            <button
+              type="button"
+              onClick={() => setSubTab('hustle')}
+              className="inline-flex items-center gap-1 font-semibold text-teal-800 dark:text-teal-300 underline shrink-0"
+            >
+              Open Informal / Side Hustles
+            </button>
+          </div>
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
           {/* Business Profile */}
           <section className="lg:col-span-5 p-4 bg-white dark:bg-[#1E222D] border border-stone-200 dark:border-zinc-800 rounded-xl space-y-3">
             <h2 className="text-sm font-bold text-stone-900 dark:text-zinc-100">Business Profile</h2>
@@ -933,6 +970,7 @@ export const BusinessRetailIntelligenceTab: React.FC<BusinessRetailIntelligenceT
               </div>
             )}
           </section>
+          </div>
         </div>
       )}
 

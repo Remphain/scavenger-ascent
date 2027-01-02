@@ -11,6 +11,31 @@ interface AndreGuideProps {
 
 const STEP_KEY = 'andre_step';
 const HIDDEN_KEY = 'andre_hidden';
+const MINI_POS_KEY = 'andre_mini_pos_v1';
+const MINI_SIZE = 38;
+
+function clampPos(x: number, y: number): { x: number; y: number } {
+  const maxX = Math.max(8, (typeof window !== 'undefined' ? window.innerWidth : 360) - MINI_SIZE - 8);
+  const maxY = Math.max(8, (typeof window !== 'undefined' ? window.innerHeight : 640) - MINI_SIZE - 8);
+  return {
+    x: Math.max(8, Math.min(maxX, Math.round(x))),
+    y: Math.max(8, Math.min(maxY, Math.round(y))),
+  };
+}
+
+function loadMiniPos(): { x: number; y: number } | null {
+  try {
+    const raw = safeGet(MINI_POS_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw);
+    if (typeof p?.x === 'number' && typeof p?.y === 'number') {
+      return clampPos(p.x, p.y);
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 function safeGet(key: string): string | null {
   try {
@@ -61,6 +86,23 @@ export const AndreGuide: React.FC<AndreGuideProps> = ({
   const stepShownAtRef = useRef<number>(Date.now());
   const hlRef = useRef<HTMLElement | null>(null);
   const animatingRef = useRef(false);
+  const [miniPos, setMiniPos] = useState<{ x: number; y: number } | null>(() => loadMiniPos());
+  const dragRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    moved: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    const onResize = () => {
+      setMiniPos((prev) => (prev ? clampPos(prev.x, prev.y) : prev));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const TOTAL_STEPS = 6;
   const finished = step >= TOTAL_STEPS;
@@ -325,16 +367,63 @@ export const AndreGuide: React.FC<AndreGuideProps> = ({
         <button
           id="andre-mini"
           type="button"
-          title="Open Andre Guide"
-          onClick={() => {
+          data-evo-fab="1"
+          data-evo-nowrap="1"
+          title="Andre Guide (drag to move)"
+          aria-label="Open Andre Guide (drag to move)"
+          onPointerDown={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            e.currentTarget.setPointerCapture(e.pointerId);
+            dragRef.current = {
+              pointerId: e.pointerId,
+              startX: e.clientX,
+              startY: e.clientY,
+              origX: rect.left,
+              origY: rect.top,
+              moved: false,
+            };
+          }}
+          onPointerMove={(e) => {
+            const d = dragRef.current;
+            if (!d || d.pointerId !== e.pointerId) return;
+            const dx = e.clientX - d.startX;
+            const dy = e.clientY - d.startY;
+            if (Math.abs(dx) + Math.abs(dy) > 6) d.moved = true;
+            if (!d.moved) return;
+            setMiniPos(clampPos(d.origX + dx, d.origY + dy));
+          }}
+          onPointerUp={(e) => {
+            const d = dragRef.current;
+            if (!d || d.pointerId !== e.pointerId) return;
+            const wasMoved = d.moved;
+            if (wasMoved) {
+              const next = clampPos(d.origX + (e.clientX - d.startX), d.origY + (e.clientY - d.startY));
+              setMiniPos(next);
+              safeSet(MINI_POS_KEY, JSON.stringify(next));
+              e.currentTarget.dataset.justDragged = '1';
+            }
+            dragRef.current = null;
+          }}
+          onPointerCancel={() => {
+            dragRef.current = null;
+          }}
+          onClick={(e) => {
+            if (e.currentTarget.dataset.justDragged === '1') {
+              delete e.currentTarget.dataset.justDragged;
+              return;
+            }
             const nextStep = finished ? 0 : step;
             setStep(nextStep);
             setHidden(false);
             persist(nextStep, false);
             stepShownAtRef.current = Date.now();
           }}
-          className="fixed left-3 bottom-4 z-40 w-11 h-11 rounded-full text-white font-bold text-lg shadow-lg flex items-center justify-center hover:scale-105 transition-transform"
-          style={{ background: 'var(--ac, #2962FF)' }}
+          className="fixed z-40 w-[38px] h-[38px] rounded-full text-white font-bold text-sm shadow-md flex items-center justify-center opacity-65 hover:opacity-100 active:opacity-100 transition-opacity touch-none select-none cursor-grab active:cursor-grabbing"
+          style={
+            miniPos
+              ? { background: 'var(--ac, #2962FF)', left: `${miniPos.x}px`, top: `${miniPos.y}px` }
+              : { background: 'var(--ac, #2962FF)', left: '12px', bottom: '16px' }
+          }
         >
           A
         </button>

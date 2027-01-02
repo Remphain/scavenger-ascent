@@ -151,6 +151,7 @@ import { BusinessRetailIntelligenceTab } from './components/BusinessRetailIntell
 import { TeaRoomTab } from './components/TeaRoomTab.tsx';
 import { LibraryTab } from './components/LibraryTab.tsx';
 import { installEvoWatcher } from './lib/evoWatcher.ts';
+import { installEvoFold } from './lib/evoFold.ts';
 import { getInitialOrRepairedPacks, type DeclarativePack } from './lib/declarativePacks.ts';
 import {
   recordUserLearningSignal,
@@ -406,11 +407,13 @@ export default function App() {
     });
     const stopObserver = initHostEventObserver();
     const stopEvoWatcher = installEvoWatcher();
+    const stopEvoFold = installEvoFold();
     return () => {
       mounted = false;
       unsub();
       stopObserver();
       stopEvoWatcher();
+      stopEvoFold();
     };
   }, []);
 
@@ -2526,7 +2529,7 @@ export default function App() {
             title="Quick Jump & Command Prompt"
             aria-label="Quick Jump"
             aria-expanded={jumpOpen}
-            className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
+            className={`hidden xl:inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 min-h-[40px] ${
               jumpOpen
                 ? 'border-[#2962FF] bg-[#2962FF]/10 text-[#2962FF]'
                 : 'border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2E39]'
@@ -2540,7 +2543,7 @@ export default function App() {
             onClick={() => setShareModalOpen(true)}
             title="Share app link or export/import investigation dossiers"
             aria-label="Share & Collaborate"
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2E39] transition-colors whitespace-nowrap shrink-0 min-w-[40px] min-h-[40px] justify-center"
+            className="hidden lg:inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2E39] transition-colors whitespace-nowrap shrink-0 min-w-[40px] min-h-[40px] justify-center"
           >
             <Share2 className="w-3.5 h-3.5 text-[#2962FF]" />
             <span className="hidden sm:inline">Share</span>
@@ -2586,7 +2589,7 @@ export default function App() {
             onClick={() => setCheckAppOpen(true)}
             title="Check My App — Run real tests with plain-language results"
             aria-label="Check My App"
-            className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-2 text-xs font-medium rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2E39] transition-colors whitespace-nowrap shrink-0 min-w-[38px] min-h-[38px] sm:min-w-[40px] sm:min-h-[40px] justify-center"
+            className="hidden lg:inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-2 text-xs font-medium rounded-md border border-[#E2E8F0] dark:border-[#2A2E39] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#2A2E39] transition-colors whitespace-nowrap shrink-0 min-w-[38px] min-h-[38px] sm:min-w-[40px] sm:min-h-[40px] justify-center"
           >
             <ClipboardCheck className="w-3.5 h-3.5 text-[#2962FF]" />
             <span className="hidden md:inline">Check My App</span>
